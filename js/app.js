@@ -140,6 +140,10 @@ async function importReply(d) {
   for (const it of d.items || []) {
     const i = await db.get('issues', it.issue);
     if (!i) continue;
+    i.replies = i.replies || [];
+    // 前に取り込んだ返事は何もしない（全部まとめて選び直しても、判断や段階が戻らないように）。
+    // まとめた仲間の段階もいじらないよう、仲間を触る前に確かめる
+    if (it.id && i.replies.some(r => r.id === it.id)) continue;
     // 同じ文の指摘をまとめた案: it.issue（代表）に案を入れ、ほかの指摘は「代表の案でまとめて判断」にする
     const group = (it.issues || []).filter(x => x !== i.id);
     if (group.length) {
@@ -148,15 +152,14 @@ async function importReply(d) {
         const g = await db.get('issues', gid); if (!g) continue;
         g.groupOf = i.id; g.replies = g.replies || [];
         if (!g.replies.some(r => r.id === it.id)) g.replies.push({ id: it.id, at: d.created, note: '', status: 'group' });
-        if (g.stage !== 'done' || it.status !== 'fixed') g.stage = it.status === 'fixed' ? 'done' : 'answered';
+        // 済みの仲間は戻さない（代表のカードで決めたあとに返事が来ても、代表と同じく済みのまま）
+        if (it.status === 'fixed') g.stage = 'done';
+        else if (g.stage !== 'done') g.stage = 'answered';
         if (it.status === 'fixed') g.resolution = g.resolution || 'fixed';
         g.updated = new Date().toISOString();
         await db.put('issues', g);
       }
     }
-    i.replies = i.replies || [];
-    // 前に取り込んだ返事は何もしない（全部まとめて選び直しても、判断や段階が戻らないように）
-    if (it.id && i.replies.some(r => r.id === it.id)) continue;
     i.replies.push({ id: it.id || uid(), at: d.created, note: it.note || '', status: it.status || 'alts', skipped: it.skipped || [] });
     for (const a of it.alts || []) {
       if (await db.get('alts', a.id)) continue;
