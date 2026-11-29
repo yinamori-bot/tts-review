@@ -607,7 +607,7 @@ function describe(i) {
   else if (i.kind === '間') out.push(`間${w}${i.gap ? '：<b>' + esc(i.gap) + '</b>' : ''}`);
   else out.push(`${esc(i.kind === '語尾' ? '語尾の切れ' : i.kind === '崩れ' ? '音の崩れ' : i.kind)}${w}`);
   if (i.baseAlt) out.push(`<span class="muted small">土台: ${esc(i.baseLabel || i.baseAlt)}</span>`);
-  if (i.allSame) out.push('<span class="tag">この講の同じ語もまとめて</span>');
+  if (i.allSame) out.push('<span class="tag">この文以降の同じ語もまとめて</span>');
   if (i.note) out.push(esc(i.note));
   return out.join('<br>');
 }
@@ -673,7 +673,7 @@ function proposalsHtml(i, as) {
   </div>`;
 }
 
-// 一括の確認: 講の中の同じ語を同じ直し方で直した文を並べる。
+// 一括の確認: この文より後ろの同じ語を同じ直し方で直した文を並べる。
 // 各案の評価（◎○△×、Mac への手がかり）と、その文で何を採るか（元のまま／案のどれか）は別に付ける。
 const skippedOf = i => (i.replies || []).flatMap(r => r.skipped || []);
 // 同じ文に案が複数あるとき（作り直しを重ねたときなど）は、文を1回だけ出して案をその下に並べる
