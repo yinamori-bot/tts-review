@@ -851,6 +851,11 @@ $('issues').addEventListener('click', async e => {
     await touch(i);
   } else if (e.target.dataset.choice) {
     const c = e.target.dataset.choice;
+    // 押し間違いを防ぐ: 案に決めるときだけ確かめる（取り消し・全部不採用はそのまま）
+    if (c !== 'none' && i.decision?.choice !== c) {
+      const a = (alts.get(i.id) || []).find(x => x.id === c);
+      if (!confirm(`「${a ? a.label : 'この案'}」に決めますか？\nMac に渡すと、この案が講に入ります。`)) return;
+    }
     if (i.decision?.choice === c) { i.decision = null; i.stage = 'answered'; i.resolution = null; }
     else {
       i.decision = { choice: c, instruction: c === 'none' ? (i.decision?.instruction || '') : '', at: new Date().toISOString() };
