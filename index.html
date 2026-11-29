@@ -41,6 +41,17 @@
       <label class="button primary big">ファイルを選ぶ<input id="import" type="file" multiple hidden></label>
     </div>
     <div id="chapters"></div>
+    <div class="card viz" id="progress" hidden>
+      <h2>進み具合</h2>
+      <p class="muted small">講ごとの指摘の数（いま）</p>
+      <div class="viz-legend"><span><i class="sw sw-done"></i>済み</span><span><i class="sw sw-open"></i>対応中</span></div>
+      <div id="pg-bars"></div>
+      <p class="muted small" style="margin-top:16px">日ごとの推移（すべての講、その日の終わりの数）</p>
+      <div class="viz-legend"><span><i class="ln ln-total"></i>済み＋対応中</span><span><i class="ln ln-done"></i>済み</span></div>
+      <div id="pg-line" class="viz-line"></div>
+      <details class="viz-table"><summary class="small">数で見る</summary><div id="pg-table"></div></details>
+      <div id="pg-tip" class="viz-tip" hidden></div>
+    </div>
     <div class="card">
       <h2>設定</h2>
       <label class="field">指摘ボタンを押したとき、何秒前の箇所を指すか
