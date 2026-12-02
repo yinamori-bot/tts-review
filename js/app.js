@@ -866,8 +866,10 @@ function renderIssues() {
     const old = i.audioId && i.audioId !== ch.audioId ? ' ・前の版' : '';
     const res = i.resolution === 'fixed' ? '（Macで反映済み）' : i.resolution?.startsWith('adopt:') ? '（採用した案あり）' : i.resolution === 'closed' ? '（解決にした）' : '';
     return `<div class="issue" data-id="${i.id}" data-st="${i.stage}">
+      <div class="pin">
       <div class="head"><span>#${i.unit + 1}・${fmt(ch.units[i.unit]?.t0 ?? i.t0)}${old}</span><span>${STAGE[i.stage]}${i.unsent && i.stage !== 'new' ? '・未送付の変更' : ''}${res}</span></div>
       <div class="txt">${markText(i)}</div>
+      </div>
       <div class="what">${describe(i)}</div>
       ${groupOf(i).filter(g => g.id !== i.id).map(g => `<div class="member"><span class="muted small">この案でまとめて判断：</span>${describe(g)} <button data-act="medit" data-mid="${g.id}" class="small-btn">直す</button></div>`).join('')}
       <div class="actions" style="margin-top:8px">
@@ -1082,3 +1084,10 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
   const h = decodeURIComponent(location.hash.slice(1));
   if (h && await db.get('chapters', h)) openChapter(h); else renderHome();
 })();
+
+// 指摘カードの文を、カードを下へスクロールしても上に残す（2026-12-02）。上の帯の高さを CSS に渡す。
+{
+  const tb = document.querySelector('.topbar');
+  const setH = () => document.documentElement.style.setProperty('--topbar-h', tb.offsetHeight + 'px');
+  new ResizeObserver(setH).observe(tb); setH();
+}

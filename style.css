@@ -163,6 +163,9 @@ p { margin: 6px 0; }
 .issue[data-st="done"] { border-left-color: var(--s-done); }
 .issue .head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
 .issue .txt { margin: 6px 0; }
+/* カードの見出しと文は、カードの中を下へ読み進めても画面の上に残る */
+.issue .pin { position: sticky; top: var(--topbar-h, 0px); z-index: 5; background: var(--surface); margin: -12px -12px 0; padding: 12px 12px 4px; border-radius: 12px 12px 0 0; box-shadow: 0 1px 0 var(--border); }
+.issue .pin .txt { margin-bottom: 2px; }
 .issue mark { background: var(--sel-bg); color: inherit; border-radius: 3px; }
 .issue .what { font-size: 14px; }
 .issue .reply { background: var(--soft); border-radius: 10px; padding: 8px 10px; margin-top: 8px; font-size: 14px; }
