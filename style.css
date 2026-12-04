@@ -229,3 +229,5 @@ p { margin: 6px 0; }
 .batch .bpick button { flex: 1 1 22%; padding: 9px 0; border-radius: 10px; font-size: 14px; }
 .batch .bpick button.on { background: var(--s-done); color: #fff; border-color: var(--s-done); }
 .batch .bpick button.on.orig { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+/* 「Macに渡す」の確かめから戻ったとき、指示が空のカードを目立たせる */
+.issue.flash { outline: 3px solid #e0a000; outline-offset: 2px; transition: outline-color .4s; }

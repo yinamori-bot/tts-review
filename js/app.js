@@ -1046,6 +1046,12 @@ $('issues').addEventListener('change', async e => {
     i.decision.instruction = e.target.value.trim(); i.decision.at = new Date().toISOString();
     i.unsent = true; i.updated = new Date().toISOString();
     await db.put('issues', i);
+    // まとめた案の仲間にも同じ指示を写す（写さないと、仲間だけ「指示が空」に見える）
+    for (const g of groupOf(i)) {
+      if (g.id === i.id || g.decision?.choice !== 'none') continue;
+      g.decision.instruction = i.decision.instruction; g.decision.at = i.decision.at;
+      g.unsent = true; g.updated = i.updated; await db.put('issues', g);
+    }
     $('send-info').textContent = `まだMacに渡していない変更: ${issues.filter(x => x.unsent).length} 件　保存先: ${saveDir(ch)}`;
     return;
   }
@@ -1067,8 +1073,23 @@ $('passed').onchange = async e => { ch.passed = e.target.checked; ch.passedChang
 const saveDir = c => ['修正作業', ...(c.folder ? c.folder.split('/') : [])].join(' / ');
 $('send').onclick = async () => {
   const name = `指摘_${ch.id}.json`;
-  const noInstr = issues.filter(i => i.decision?.choice === 'none' && !i.decision.instruction);
-  if (noInstr.length && !confirm(`「全部不採用」で新しい指示が空の指摘が ${noInstr.length} 件あります。このまま渡しますか？`)) return;
+  // 指示の有無は、まとめた案なら代表のカードの指示で見る（仲間のカードには指示の欄が無い）
+  const instrOf = i => { const lead = i.decision?.via && issues.find(x => x.id === i.decision.via); return (lead?.decision?.instruction || i.decision?.instruction || '').trim(); };
+  const noInstr = issues.filter(i => i.decision?.choice === 'none' && !instrOf(i) && !(i.decision.via && noInstrLead(i)));
+  function noInstrLead(i) { return issues.some(x => x.id === i.decision.via && x.decision?.choice === 'none' && !instrOf(x)); }
+  if (noInstr.length) {
+    const lines = noInstr.slice(0, 12).map(i => {
+      const w = i.span ? `「${i.span.text}」` : '';
+      const n = groupOf(i).length > 1 ? `（まとめた案 ${groupOf(i).length} 件）` : '';
+      return `・#${i.unit + 1}（${fmt(ch.units[i.unit]?.t0 ?? i.t0)}） ${i.kind}${w}${n}`;
+    }).join('\n') + (noInstr.length > 12 ? `\n…ほか ${noInstr.length - 12} 件` : '');
+    if (!confirm(`「全部不採用」で新しい指示が空の指摘が ${noInstr.length} 件あります。\n\n${lines}\n\nこのまま渡しますか？（「キャンセル」で戻ると、最初の1件のカードを開きます）`)) {
+      const first = noInstr[0];
+      const el = $('issues').querySelector(`.issue[data-id="${first.id}"]`) || $('issues').querySelector(`.issue[data-id="${first.decision?.via}"]`);
+      if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); el.querySelector('textarea')?.focus(); }
+      return;
+    }
+  }
   // 渡したあとの段階で書き出す（Macが読む時点では「返事待ち」になっているので）
   const nextStage = i => !i.unsent ? i.stage
     : (i.stage === 'new' || (i.stage === 'answered' && (i.decision?.choice === 'none' || Object.keys(picksOf(i)).length || Object.values(i.verdicts || {}).some(v => v.v || v.note)))) ? 'sent' : i.stage;
