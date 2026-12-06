@@ -389,6 +389,8 @@ async function openChapter(id, keepView = false) {
 
 function goHome() {
   if (ch) savePos();
+  if (ch && !$('v-issues').hidden) saveIssueScroll();
+  $('v-issues').hidden = true;            // 次に講を開いたとき、一覧の位置を指摘の位置として覚えないように
   audio.pause(); altAudio.pause();
   ch = null; curIdx = -1;
   $('title').textContent = '読み上げ修正';
@@ -401,11 +403,14 @@ function goHome() {
 $('back').onclick = goHome;
 
 function showTab(t) {
+  const wasIssues = !$('v-issues').hidden;
+  if (wasIssues && t !== 'issues') saveIssueScroll();
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   $('v-text').hidden = t !== 'text'; $('v-issues').hidden = t !== 'issues';
   $('filter').hidden = t !== 'issues';      // 指摘前・対応中・済み・すべて は上の帯に出し、一覧を下へ送っても消えない
   document.body.classList.toggle('tab-issues', t === 'issues');  // 指摘画面では再生バーと印・指摘の送りを隠す
   if (t === 'text' && curIdx >= 0) scrollToCur(true);
+  if (t === 'issues' && !wasIssues) restoreIssueScroll();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -757,10 +762,18 @@ $('s-delete').onclick = async () => {
 };
 
 // ---------------------------------------------------------------- 指摘の一覧
+// 指摘前・対応中・済み・すべて は、それぞれ自分のスクロール位置を覚えておく（講ごと、アプリを開いている間）
+const issueScroll = {};
+const scrollKey = f => (ch?.id || '') + '|' + f;
+function saveIssueScroll() { issueScroll[scrollKey(filter)] = window.scrollY; }
+function restoreIssueScroll() { window.scrollTo(0, issueScroll[scrollKey(filter)] || 0); }
 document.querySelectorAll('#filter button').forEach(b => b.onclick = () => {
+  if (b.dataset.f === filter) return;
+  saveIssueScroll();
   filter = b.dataset.f;
   document.querySelectorAll('#filter button').forEach(x => x.classList.toggle('on', x === b));
   renderIssues();
+  restoreIssueScroll();
 });
 
 function describe(i) {
