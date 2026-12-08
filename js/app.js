@@ -100,10 +100,13 @@ function renderProgress(list, allIssues) {
   // 色は講の並び順で固定（講が増えても前の講の色は変わらない）。9講目からは灰色
   const lines = list.map((c, idx) => {
     const ds = its.filter(i => i.chapter === c.id).map(doneAt).filter(Boolean).map(dayKey);
-    return { label: chapLabel(c), color: idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)', ds };
+    // 合格の講は合格にした日で線を止める。合格の日を持たない講（記録を始める前に合格にした講）は、最後に済みになった日で止める
+    const end = !c.passed ? null : c.passedAt ? dayKey(c.passedAt) : ds.slice().sort().at(-1);
+    return { label: chapLabel(c), color: idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)', ds, end, endGuess: c.passed && !c.passedAt };
   }).filter(l => l.ds.length);
   const allDone = lines.flatMap(l => l.ds);
-  const series = days.map(k => ({ k, v: lines.map(l => l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
+  const series = days.map(k => ({ k, v: lines.map(l => l.end && k > l.end ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
+  lines.forEach((l, j) => { l.last = series.findLastIndex(s => s.v[j] != null); });
   pgData = { rows, lines, series };
   drawBars(); drawLine(); drawDay(); drawTable();
 }
@@ -155,24 +158,29 @@ function drawLine() {
   const direct = lines.length <= 4;          // 4 講までは右端に名札、それより多いときは凡例だけ
   const W = Math.max(260, box.clientWidth || 320), H = 190;
   const L = 34, R = direct ? 92 : 16, T = 12, B = 24, pw = W - L - R, ph = H - T - B;
-  const { step, top } = niceTop(Math.max(1, ...series.map(s => Math.max(...s.v))));
+  const { step, top } = niceTop(Math.max(1, ...series.flatMap(s => s.v.filter(v => v != null))));
   const n = series.length;
   const x = i => L + (n === 1 ? pw / 2 : i * pw / (n - 1));
   const y = v => T + ph - v / top * ph;
   let g = gridY(top, step, y, L, pw) + dayLabels(series, x, H, pw);
   lines.forEach((l, j) => {
-    g += `<path d="${series.map((s, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(s.v[j]).toFixed(1)}`).join('')}" fill="none" stroke="${l.color}" stroke-width="2"/>`;
-    if (n <= 40) g += series.map((s, i) => `<circle cx="${x(i)}" cy="${y(s.v[j])}" r="4" fill="${l.color}" stroke="var(--surface)" stroke-width="2"/>`).join('');
+    const pts = series.slice(0, l.last + 1);
+    g += `<path d="${pts.map((s, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(s.v[j]).toFixed(1)}`).join('')}" fill="none" stroke="${l.color}" stroke-width="2"/>`;
+    if (n <= 40) g += pts.map((s, i) => `<circle cx="${x(i)}" cy="${y(s.v[j])}" r="4" fill="${l.color}" stroke="var(--surface)" stroke-width="2"/>`).join('');
+    if (l.end) {   // 線の終わりに「合格」。上に余地が無いときは右に
+      const ex = x(l.last), ey = y(series[l.last].v[j]);
+      g += ey - 9 < T + 10 ? `<text class="lbl" x="${ex + 8}" y="${ey + 4}">合格</text>` : `<text class="lbl" x="${ex}" y="${ey - 9}" text-anchor="middle">合格</text>`;
+    }
   });
   if (direct) {   // 右端の名札（重なるときは間をあける）
-    const tags = lines.map((l, j) => ({ t: `${l.label} ${series[n - 1].v[j]}`, y: y(series[n - 1].v[j]) })).sort((a, b) => a.y - b.y);
+    const tags = lines.map((l, j) => l.last === n - 1 && { t: `${l.label} ${series[n - 1].v[j]}`, y: y(series[n - 1].v[j]) }).filter(Boolean).sort((a, b) => a.y - b.y);
     for (let i = 1; i < tags.length; i++) if (tags[i].y - tags[i - 1].y < 15) tags[i].y = tags[i - 1].y + 15;
     g += tags.map(t => `<text class="lbl" x="${x(n - 1) + 8}" y="${t.y + 4}">${esc(t.t)}</text>`).join('');
   }
   g += `<line class="cross" id="pg-cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/>`
      + `<rect x="${L - 10}" y="0" width="${pw + 20}" height="${H}" fill="transparent" id="pg-hit"/>`;
   const last = series[n - 1];
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="済みの累積: ${lines.map((l, j) => `${esc(l.label)} ${last.v[j]} 件`).join('、')}">${g}</svg>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="済みの累積: ${lines.map((l, j) => `${esc(l.label)} ${series[l.last].v[j]} 件${l.end ? '（合格）' : ''}`).join('、')}">${g}</svg>`;
   const svg = box.querySelector('svg'), cross = $('pg-cross');
   const move = e => {
     const sb = svg.getBoundingClientRect(), cb = $('progress').getBoundingClientRect();
@@ -180,8 +188,8 @@ function drawLine() {
     const i = Math.max(0, Math.min(n - 1, Math.round(n === 1 ? 0 : (px - L) / pw * (n - 1))));
     const s = series[i];
     cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
-    tip(`<b>${mdLabel(s.k)}</b>${lines.map((l, j) => `<div><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)} <b>${s.v[j]}</b> 件</div>`).join('')}`,
-      sb.left - cb.left + x(i) * sb.width / W, sb.top - cb.top + y(Math.max(...s.v)) * sb.height / H);
+    tip(`<b>${mdLabel(s.k)}</b>${lines.map((l, j) => s.v[j] == null ? '' : `<div><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)} <b>${s.v[j]}</b> 件${i === l.last && l.end ? '・合格' : ''}</div>`).join('')}`,
+      sb.left - cb.left + x(i) * sb.width / W, sb.top - cb.top + y(Math.max(0, ...s.v.filter(v => v != null))) * sb.height / H);
   };
   const hit = $('pg-hit');
   hit.onpointermove = hit.onpointerdown = move;
@@ -224,7 +232,7 @@ function drawDay() {
 function drawTable() {
   const { rows, series, lines } = pgData;
   $('pg-table').innerHTML = `<table><tr><th>講</th><th>済み</th><th>対応中</th></tr>${rows.map(r => `<tr><td>${esc(r.label)}</td><td>${r.done}</td><td>${r.open}</td></tr>`).join('')}</table>`
-    + `<table><tr><th>日</th>${lines.map(l => `<th>${esc(l.label)}</th>`).join('')}<th>その日の済み</th></tr>${series.map(s => { const [, m, d] = s.k.split('-'); return `<tr><td>${+m}/${+d}</td>${s.v.map(v => `<td>${v}</td>`).join('')}<td>${s.day}</td></tr>`; }).join('')}</table>`;
+    + `<table><tr><th>日</th>${lines.map(l => `<th>${esc(l.label)}</th>`).join('')}<th>その日の済み</th></tr>${series.map(s => { const [, m, d] = s.k.split('-'); return `<tr><td>${+m}/${+d}</td>${s.v.map(v => `<td>${v ?? ''}</td>`).join('')}<td>${s.day}</td></tr>`; }).join('')}</table>`;
 }
 let pgResize;
 window.addEventListener('resize', () => { clearTimeout(pgResize); pgResize = setTimeout(() => { if (pgData && !$('v-home').hidden) { drawLine(); drawDay(); } }, 150); });
@@ -269,7 +277,7 @@ async function importChapter(d) {
     id: d.id, title: d.title, heading: d.heading, album: d.album, artist: d.artist, folder: d.folder || '',
     audioId: d.audioId, audioFile: d.audioFile, audioSize: d.audioSize, duration: d.duration,
     units: d.units, importedAt: new Date().toISOString(),
-    hasAudio: false, passed: old?.passed || false, prevAudioId: null,
+    hasAudio: false, passed: old?.passed || false, ...(old?.passedAt ? { passedAt: old.passedAt } : {}), prevAudioId: null,
   };
   if (old && old.audioId === d.audioId) { c.hasAudio = old.hasAudio; c.prevAudioId = old.prevAudioId; }
   else if (old) {
@@ -1079,7 +1087,11 @@ $('issues').addEventListener('change', async e => {
 });
 async function touch(i) { i.unsent = true; i.updated = new Date().toISOString(); await db.put('issues', i); markDots(); renderIssues(); }
 
-$('passed').onchange = async e => { ch.passed = e.target.checked; ch.passedChanged = true; await db.put('chapters', ch); };
+$('passed').onchange = async e => {
+  ch.passed = e.target.checked; ch.passedChanged = true;
+  if (ch.passed) ch.passedAt = new Date().toISOString(); else delete ch.passedAt;   // 済みの累積のグラフはこの日で止める
+  await db.put('chapters', ch);
+};
 
 // ---------------------------------------------------------------- Macに渡す
 // 保存先: 修正作業 / GA104(高橋巖) / 第1講（Macが講の json に書いた folder）
