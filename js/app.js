@@ -306,6 +306,15 @@ async function importAudio(f) {
 
 async function importReply(d) {
   let n = 0, na = 0;
+  // Mac から合格の日を直す（合格の日を記録する前に合格にした講のため）。合格になっている講だけ
+  if (d.passedAt && d.chapter) {
+    const c = await db.get('chapters', d.chapter);
+    if (!c) return `${d.chapter}: この講はまだ入っていません`;
+    if (!c.passed) return `${chapLabel(c)}: まだ合格になっていないので、合格の日は入れませんでした`;
+    c.passedAt = d.passedAt; await db.put('chapters', c);
+    const dt = new Date(d.passedAt);
+    if (!(d.items || []).length) return `${chapLabel(c)}: 合格の日を ${dt.getMonth() + 1}月${dt.getDate()}日 にしました`;
+  }
   for (const it of d.items || []) {
     const i = await db.get('issues', it.issue);
     if (!i) continue;
