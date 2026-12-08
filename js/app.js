@@ -95,18 +95,21 @@ function renderProgress(list, allIssues) {
   // 日ごと: 最初の指摘の日から今日まで。講ごとの済みの累積と、全講のその日の済みの数
   const its = allIssues.filter(i => list.some(c => c.id === i.chapter) && i.created);
   const created = its.map(i => dayKey(i.created)).sort();
+  // 線の起点: 講の音を最初に作った日（Mac が firstBuilt で渡す）。無ければその講の最初の指摘の日
+  const startOf = c => c.firstBuilt ? dayKey(c.firstBuilt + 'T12:00:00') : its.filter(i => i.chapter === c.id).map(i => dayKey(i.created)).sort()[0];
+  const first = [created[0], ...list.map(c => c.firstBuilt && startOf(c))].filter(Boolean).sort()[0];
   const days = [];
-  for (let d = new Date(created[0] + 'T12:00:00'), end = dayKey(Date.now()); dayKey(d) <= end; d.setDate(d.getDate() + 1)) days.push(dayKey(d));
+  for (let d = new Date(first + 'T12:00:00'), end = dayKey(Date.now()); dayKey(d) <= end; d.setDate(d.getDate() + 1)) days.push(dayKey(d));
   // 色は講の並び順で固定（講が増えても前の講の色は変わらない）。9講目からは灰色
   const lines = list.map((c, idx) => {
     const ds = its.filter(i => i.chapter === c.id).map(doneAt).filter(Boolean).map(dayKey);
     // 合格の講は合格にした日で線を止める。合格の日を持たない講（記録を始める前に合格にした講）は、最後に済みになった日で止める
     const end = !c.passed ? null : c.passedAt ? dayKey(c.passedAt) : ds.slice().sort().at(-1);
-    return { label: chapLabel(c), color: idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)', ds, end, endGuess: c.passed && !c.passedAt };
+    return { label: chapLabel(c), color: idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)', ds, start: startOf(c), end, endGuess: c.passed && !c.passedAt };
   }).filter(l => l.ds.length);
   const allDone = lines.flatMap(l => l.ds);
-  const series = days.map(k => ({ k, v: lines.map(l => l.end && k > l.end ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
-  lines.forEach((l, j) => { l.last = series.findLastIndex(s => s.v[j] != null); });
+  const series = days.map(k => ({ k, v: lines.map(l => (l.end && k > l.end) || k < l.start ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
+  lines.forEach((l, j) => { l.first = series.findIndex(s => s.v[j] != null); l.last = series.findLastIndex(s => s.v[j] != null); });
   pgData = { rows, lines, series };
   drawBars(); drawLine(); drawDay(); drawTable();
 }
@@ -164,9 +167,9 @@ function drawLine() {
   const y = v => T + ph - v / top * ph;
   let g = gridY(top, step, y, L, pw) + dayLabels(series, x, H, pw);
   lines.forEach((l, j) => {
-    const pts = series.slice(0, l.last + 1);
-    g += `<path d="${pts.map((s, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(s.v[j]).toFixed(1)}`).join('')}" fill="none" stroke="${l.color}" stroke-width="2"/>`;
-    if (n <= 40) g += pts.map((s, i) => `<circle cx="${x(i)}" cy="${y(s.v[j])}" r="4" fill="${l.color}" stroke="var(--surface)" stroke-width="2"/>`).join('');
+    const pts = series.map((s, i) => [i, s.v[j]]).filter(([, v]) => v != null);   // 起点から止める日まで
+    g += `<path d="${pts.map(([i, v], k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}" fill="none" stroke="${l.color}" stroke-width="2"/>`;
+    if (n <= 40) g += pts.map(([i, v]) => `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${l.color}" stroke="var(--surface)" stroke-width="2"/>`).join('');
     if (l.end) {   // 線の終わりに「合格」。上に余地が無いときは右に
       const ex = x(l.last), ey = y(series[l.last].v[j]);
       g += ey - 9 < T + 10 ? `<text class="lbl" x="${ex + 8}" y="${ey + 4}">合格</text>` : `<text class="lbl" x="${ex}" y="${ey - 9}" text-anchor="middle">合格</text>`;
@@ -277,7 +280,7 @@ async function importChapter(d) {
     id: d.id, title: d.title, heading: d.heading, album: d.album, artist: d.artist, folder: d.folder || '',
     audioId: d.audioId, audioFile: d.audioFile, audioSize: d.audioSize, duration: d.duration,
     units: d.units, importedAt: new Date().toISOString(),
-    hasAudio: false, passed: old?.passed || false, ...(old?.passedAt ? { passedAt: old.passedAt } : {}), prevAudioId: null,
+    hasAudio: false, passed: old?.passed || false, ...(old?.passedAt ? { passedAt: old.passedAt } : {}), ...(d.firstBuilt || old?.firstBuilt ? { firstBuilt: d.firstBuilt || old.firstBuilt } : {}), prevAudioId: null,
   };
   if (old && old.audioId === d.audioId) { c.hasAudio = old.hasAudio; c.prevAudioId = old.prevAudioId; }
   else if (old) {
@@ -307,13 +310,18 @@ async function importAudio(f) {
 async function importReply(d) {
   let n = 0, na = 0;
   // Mac から合格の日を直す（合格の日を記録する前に合格にした講のため）。合格になっている講だけ
-  if (d.passedAt && d.chapter) {
+  // 講の日付を Mac から直す: 合格の日（passedAt、合格の講だけ）と、音を最初に作った日（firstBuilt、YYYY-MM-DD）
+  if ((d.passedAt || d.firstBuilt) && d.chapter) {
     const c = await db.get('chapters', d.chapter);
     if (!c) return `${d.chapter}: この講はまだ入っていません`;
-    if (!c.passed) return `${chapLabel(c)}: まだ合格になっていないので、合格の日は入れませんでした`;
-    c.passedAt = d.passedAt; await db.put('chapters', c);
-    const dt = new Date(d.passedAt);
-    if (!(d.items || []).length) return `${chapLabel(c)}: 合格の日を ${dt.getMonth() + 1}月${dt.getDate()}日 にしました`;
+    const said = [], md = t => { const dt = new Date(t); return `${dt.getMonth() + 1}月${dt.getDate()}日`; };
+    if (d.passedAt) {
+      if (c.passed) { c.passedAt = d.passedAt; said.push(`合格の日を ${md(d.passedAt)}`); }
+      else said.push('（まだ合格になっていないので、合格の日は入れませんでした）');
+    }
+    if (d.firstBuilt) { c.firstBuilt = d.firstBuilt; said.push(`音を最初に作った日を ${md(d.firstBuilt + 'T12:00:00')}`); }
+    await db.put('chapters', c);
+    if (!(d.items || []).length) return `${chapLabel(c)}: ${said.join('、')} にしました`;
   }
   for (const it of d.items || []) {
     const i = await db.get('issues', it.issue);
