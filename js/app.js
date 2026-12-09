@@ -655,6 +655,7 @@ $('flag').onclick = () => {
 
 function openSheet(base) {
   draft = Object.assign({ id: null, kind: '', span: null, reading: '', heard: '', pattern: '', heardPattern: '', gap: '', note: '', allSame: false, baseAlt: '', baseIssue: '', baseLabel: '' }, structuredClone(base));
+  if (draft.baseAlt && draft.baseUnit == null) draft.baseUnit = draft.unit;   // 土台の音はこの文のもの（‹ › で文を移ったら土台は使わない）
   anchor = -1;
   $('s-title').textContent = draft.id ? '指摘を直す' : '指摘';
   $('s-delete').hidden = !draft.id;
@@ -662,8 +663,7 @@ function openSheet(base) {
   $('s-note').value = draft.note;
   $('s-allsame').checked = !!draft.allSame;
   $('s-at').textContent = draft.at != null ? `再生位置 ${fmt(draft.at)}` : '';
-  $('s-base').hidden = !draft.baseAlt;
-  $('s-base-lbl').textContent = draft.baseAlt ? `土台: ${draft.baseLabel}。この案の音を聞いて、おかしい所を指摘してください（直した所はそのまま残すよう作ります）` : '';
+  $('s-base-lbl').textContent = draft.baseAlt ? `土台: ${draft.baseLabel}。この案の音を聞いて、おかしい所を指摘してください。${draft.id ? '' : '保存すると、この案を採用にします（戻って「この案にする」を押さなくてよい）。'}直した所はそのまま残すよう作ります` : '';
   renderSheetUnit(); renderKind(); renderPat(); renderHPat();
   $('sheet').hidden = false; $('sheet-bg').hidden = false;
   $('sheet').querySelector('.sheet-body').scrollTop = 0;
@@ -685,11 +685,16 @@ function renderSheetUnit() {
   }).join('');
   $('s-read').textContent = u.read !== u.display ? `合成器に渡した字: ${u.read}` : '';
   $('s-prev').disabled = draft.unit <= 0; $('s-next').disabled = draft.unit >= ch.units.length - 1;
+  $('s-base').hidden = !onBase();
   // 同じ文にもう指摘があれば、新しく作らずにそれを直せるようにする
   const same = issuesOn(draft.unit).filter(i => i.id !== draft.id);
   const box = $('s-existing');
   box.hidden = !same.length && !draft.id;
-  box.innerHTML = (same.length ? `<div class="small">この文のほかの指摘（赤い下線の所）。直すならタップ。${draft.id ? '' : '別の箇所なら、このまま語を選んで保存すれば新しい指摘になります。'}</div>` : '')
+  // 土台の案から指摘するとき: 前に指摘した所は案ごとの「指摘箇所の評価」で × にできるので、指摘し直さなくてよい
+  const hint = onBase() && !draft.id
+    ? 'この文で前に指摘した所（赤い波線）は、作り直しでも守るよう Mac に伝わり、案ごとに「指摘箇所の評価」が付けられます。崩れていても、ここで指摘し直さなくてかまいません。新しい所だけ選んでください。'
+    : `この文のほかの指摘（赤い下線の所）。直すならタップ。${draft.id ? '' : '別の箇所なら、このまま語を選んで保存すれば新しい指摘になります。'}`;
+  box.innerHTML = (same.length ? `<div class="small">${hint}</div>` : '')
     + same.map(i => `<button data-edit="${i.id}" class="small-btn">${describe(i).replace(/<br>.*/, '')}（${new Date(i.updated || i.created).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}）を直す</button>`).join('')
     + (draft.id ? '<button data-new="1" class="small-btn">＋ この文に新しい指摘</button>' : '');
 }
@@ -712,7 +717,8 @@ $('s-chars').addEventListener('click', e => {
 });
 $('s-prev').onclick = () => { draft.unit--; draft.span = null; anchor = -1; renderSheetUnit(); };
 $('s-next').onclick = () => { draft.unit++; draft.span = null; anchor = -1; renderSheetUnit(); };
-$('s-hear').onclick = () => draft.baseAlt ? playBase($('s-hear')) : playUnit(draft.unit);
+$('s-hear').onclick = () => onBase() ? playBase($('s-hear')) : playUnit(draft.unit);
+const onBase = () => !!(draft?.baseAlt && draft.unit === draft.baseUnit);
 function playBase(btn) { const a = [...alts.values()].flat().find(x => x.id === draft?.baseAlt); if (a) playAlt(a, btn); }
 $('s-base-play').onclick = () => playBase($('s-base-play'));
 
@@ -753,27 +759,33 @@ async function saveDraft(more) {
   const u = ch.units[draft.unit];
   const now = new Date().toISOString();
   const old = draft.id ? issues.find(i => i.id === draft.id) : null;
+  // 土台の案はその文の音。‹ › でほかの文に移って指摘したなら、土台は付けない
+  const base = onBase() ? { baseAlt: draft.baseAlt, baseIssue: draft.baseIssue || '', baseLabel: draft.baseLabel || '' } : { baseAlt: '', baseIssue: '', baseLabel: '' };
   const i = Object.assign(old || { id: uid(), chapter: ch.id, created: now, stage: 'new', replies: [], verdicts: {} }, {
     unit: draft.unit, unitText: u.display, unitRead: u.read, unitKey: u.key, t0: u.t0,
     at: draft.at, kind: draft.kind, span: draft.span, reading: draft.reading, heard: draft.heard,
     pattern: draft.kind === '抑揚' ? draft.pattern : '', heardPattern: draft.kind === '抑揚' ? draft.heardPattern : '',
     gap: draft.kind === '間' ? draft.gap : '', note: draft.note, allSame: !!draft.allSame, updated: now, unsent: true,
-    baseAlt: draft.baseAlt || '', baseIssue: draft.baseIssue || '', baseLabel: draft.baseLabel || '',
+    ...base,
   });
   if (!old) i.audioId = ch.audioId;
   if (old && old.stage === 'sent') i.stage = 'new';
   await db.put('issues', i);
   if (!old) issues.push(i);
   unmark(i.unit);
+  // 新しく土台の案から指摘したら、その案を採用にする
+  const adopted = !old && i.baseAlt ? await adoptBase(i) : '';
+  const said = adopted ? `土台の「${adopted}」を採用にしました。` : '';
   if (more) {
     const at = draft.at;
     markDots(); renderIssues();
-    openSheet({ unit: i.unit, at });
-    toast(`${old ? '直しました' : '保存しました'}。同じ文の別の箇所を選んでください`);
+    // 同じ案の音で続けて指摘するので、土台はそのまま引き継ぐ
+    openSheet({ unit: i.unit, at, ...(i.baseAlt ? { ...base, baseUnit: i.unit } : {}) });
+    toast(`${old ? '直しました' : '保存しました'}。${said}同じ文の別の箇所を選んでください`, said ? 4500 : 2600);
     return;
   }
   closeSheet(); markDots(); renderIssues();
-  toast(old ? '直しました' : filter === 'marked' && !$('v-issues').hidden ? '指摘を保存しました。「対応中」に移りました' : '指摘を保存しました（「指摘」タブ → Macに渡す）');
+  toast(old ? '直しました' : said ? `指摘を保存し、${said}\nMacに渡すと、この案の音から作り直します` : filter === 'marked' && !$('v-issues').hidden ? '指摘を保存しました。「対応中」に移りました' : '指摘を保存しました（「指摘」タブ → Macに渡す）', said ? 5000 : 2600);
   } finally { saving = false; }
 }
 $('s-save').onclick = () => saveDraft(false);
@@ -820,19 +832,67 @@ function markText(i) {
 }
 
 // 評価（各案）と最終判断（どれか一つ／全部不採用）は別のもの。
+// 案の ◎○△× は文全体の総合評価。その下に、指摘箇所ごとの ◎○△×（意味は同じ、記号だけ）を付ける（2026-12-10）。
 const RATE = [['good', '◎ 良い'], ['ok', '○ 可'], ['close', '△ 惜しい'], ['reject', '× 不可']];
+const SPOT = [['good', '◎'], ['ok', '○'], ['close', '△'], ['reject', '×']];
+const SPOT_WORD = { good: '◎', ok: '○', close: '△', reject: '×' };
 function normIssue(i) {
   i.verdicts = i.verdicts || {};
   for (const v of Object.values(i.verdicts)) if (v.v === 'adopt') v.v = 'good';   // 前の版の「採用」
   if (!i.decision && i.resolution?.startsWith('adopt:')) i.decision = { choice: i.resolution.slice(6) };
+  // 前の版の語ごとの評価は 良い（ok）／だめ（ng）の二つだった → ◎／× と読む（ok はいまは ○可 なので、印を付けて一度だけ直す）
+  if (i.spots && !i.spots4) {
+    for (const m of Object.values(i.spots)) for (const k in m) m[k] = m[k] === 'ok' ? 'good' : m[k] === 'ng' ? 'reject' : m[k];
+    i.spots4 = true;
+  }
 }
-// まとめた案の、語ごとの評価（良い・だめ）。i.spots[案のid][指摘のid] = 'ok' | 'ng'
 const groupOf = i => (i.group || [i.id]).map(id => issues.find(x => x.id === id)).filter(Boolean);
-function spotsHtml(i, a) {
-  const grp = groupOf(i); if (grp.length < 2) return '';
-  const sp = (i.spots || {})[a.id] || {};
-  return `<div class="spots">${grp.map(g => `<div class="spot"><span>「${esc(g.span?.text || g.kind)}」</span>
-    <button data-spot="${g.id}" data-sv="ok" class="${sp[g.id] === 'ok' ? 'on ok' : ''}">良い</button><button data-spot="${g.id}" data-sv="ng" class="${sp[g.id] === 'ng' ? 'on ng' : ''}">だめ</button></div>`).join('')}</div>`;
+
+// この文の指摘箇所: 案ごとに部分評価を付ける所。文は丸ごと作り直すので、前に直した所が崩れることがある。
+// そこで、その文でこれまでに指摘した所を全部並べる（同じ所・同じ種類は新しい指摘だけ）。ほかの文の指摘でも、
+// 一括の確認でこの文に当てて採った語や、土台にした一括の音の語は、この文の中で探して入れる。並びは文に出てくる順。
+// 戻り値: [{ g: 指摘, ids: [g.id, 同じ所の古い指摘のid…], s, e, foreign }]
+function sentenceSpots(k, extra = []) {
+  const chars = [...(ch.units[k]?.display || '')];
+  const text = chars.join('');
+  const cand = [];
+  for (const g of issues) if (g.unit === k) cand.push({ g, s: g.span ? g.span.s : 1e9, e: g.span ? g.span.e : 1e9, foreign: false });
+  const far = new Set(extra.filter(g => g && g.unit !== k));
+  for (const g of issues) {
+    if (g.unit === k) continue;
+    if (Object.entries(picksOf(g)).some(([u, c]) => +u === k && c !== 'orig')) far.add(g);
+  }
+  for (const g of issues) if (g.unit === k && g.baseIssue) { const b = issues.find(x => x.id === g.baseIssue); if (b && b.unit !== k) far.add(b); }
+  for (const g of far) {
+    const t = g.span?.text || '', p = t ? text.indexOf(t) : -1;
+    const s = p >= 0 ? [...text.slice(0, p)].length : 1e9;
+    cand.push({ g, s, e: p >= 0 ? s + [...t].length - 1 : 1e9, foreign: true });
+  }
+  // 同じ所・同じ種類は、いちばん新しい指摘にまとめる（行ったり来たりで同じ語を二度指摘した前の版のため）
+  const key = x => x.s < 1e9 ? `${x.s}|${x.e}|${x.g.kind}` : `-|${x.g.kind}|${x.foreign ? x.g.span?.text : ''}`;
+  const m = new Map();
+  for (const x of cand.sort((a, b) => (b.g.created || '').localeCompare(a.g.created || ''))) {
+    const kk = key(x);
+    if (m.has(kk)) m.get(kk).ids.push(x.g.id); else m.set(kk, { ...x, ids: [x.g.id] });
+  }
+  return [...m.values()].sort((a, b) => a.s - b.s || a.e - b.e || (a.g.created || '').localeCompare(b.g.created || ''));
+}
+const KIND_SHORT = { 語尾: '語尾の切れ', 崩れ: '音の崩れ' };
+function spotLabel(x) {
+  const t = x.g.span?.text;
+  const kind = KIND_SHORT[x.g.kind] || x.g.kind;
+  if (!t) return esc(kind);
+  return `「${esc(t)}」${x.g.kind !== '抑揚' ? `<small>${esc(kind)}</small>` : ''}${x.foreign ? '<small>一括</small>' : ''}`;
+}
+// 案 a の、箇所ごとの評価。i.spots[案のid][指摘のid] = 'good'|'ok'|'close'|'reject'（古い同じ所の指摘に付けた評価も読む）
+const spotVal = (i, a, x) => { const sp = (i.spots || {})[a.id] || {}; return x.ids.map(id => sp[id]).find(Boolean) || ''; };
+function spotsHtml(i, a, spots) {
+  if (!spots.length) return '';
+  const mine = new Set(groupOf(i).map(g => g.id));
+  return `<div class="spots"><div class="vh">指摘箇所の評価<span>（文の順）</span></div>${spots.map(x => {
+    const cur = spotVal(i, a, x);
+    return `<div class="spot${x.ids.some(id => mine.has(id)) ? ' mine' : ''}"><span class="sl">${spotLabel(x)}</span>${SPOT.map(([k, t]) => `<button data-spot="${x.g.id}" data-sv="${k}" class="${cur === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  }).join('')}</div>`;
 }
 function proposalsHtml(i, as) {
   const d = i.decision || {};
@@ -840,6 +900,7 @@ function proposalsHtml(i, as) {
   // （前は下に「案1にする」を並べていたが、回をまたぐと同じ名前が並び、別の回の案1を選んでしまった）
   const rounds = [...new Set(as.map(a => a.created || ''))];
   let prev = null;
+  const spots = sentenceSpots(i.unit);
   const rows = as.map(a => {
     const v = i.verdicts[a.id] || {};
     const r = a.created || '';
@@ -848,8 +909,9 @@ function proposalsHtml(i, as) {
     return `${hdr}<div class="alt" data-alt="${a.id}">
       <div class="arow"><button class="pbtn" data-act="alt">▶</button>
         <div><div class="lbl">${esc(a.label)}</div>${a.note ? `<div class="muted small">${esc(a.note)}</div>` : ''}</div></div>
+      <div class="vh">文全体の評価</div>
       <div class="verdicts">${RATE.map(([k, t]) => `<button data-v="${k}" class="${v.v === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-      ${spotsHtml(i, a)}
+      ${spotsHtml(i, a, spots)}
       <input data-act="vnote" placeholder="この案へのコメント" value="${esc(v.note || '')}">
       <div class="choices"><button data-choice="${a.id}" class="${d.choice === a.id ? 'on' : ''}">${d.choice === a.id ? '★ この案に決めた' : 'この案にする'}</button></div>
       <button data-act="onbase" class="small-btn">この案の音で、ほかの所を指摘</button>
@@ -863,7 +925,7 @@ function proposalsHtml(i, as) {
   const grp = groupOf(i);
   return `<div class="props">
     <div class="props-h">${grp.length > 1 ? `この文の指摘 ${grp.length} 件（${grp.map(g => esc(g.span?.text || g.kind)).join('・')}）をまとめた案 ${as.length} 案` : `提案 ${as.length} 案`}</div>
-    ${grp.length > 1 ? '<p class="muted small">案ごとに、指摘した語それぞれが「良い」か「だめ」かも押してください。</p>' : ''}
+    <p class="muted small">案ごとに、文全体の評価と、指摘箇所それぞれの評価（◎良い ○可 △惜しい ×不可）を付けてください。${spots.length > 1 ? '指摘箇所には、この文で前に直した所も並びます（崩れていたら × に）。' : ''}</p>
     <div class="arow orig"><button class="pbtn" data-act="orig">▶</button><div class="lbl">元の音</div></div>
     ${rows}
     <div class="decide">
@@ -897,12 +959,14 @@ function batchHtml(i, bat) {
   const rated = groups.filter(([k]) => pk[k]).length;
   const rows = groups.map(([k, as]) => {
     const u = ch.units[k];
+    const spots = sentenceSpots(k, [i]);
     const cands = as.map((a, n) => {
       const v = i.verdicts[a.id] || {};
       return `<div class="balt" data-alt="${a.id}">
         ${as.length > 1 || a.note ? `<div class="small muted">${as.length > 1 ? `案${n + 1}` : ''}${as.length > 1 && a.note ? '・' : ''}${esc(a.note || '')}</div>` : ''}
         <div class="arow"><button class="pbtn" data-act="alt" title="直した音">${as.length > 1 ? n + 1 : '新'}</button>
           <div class="verdicts" style="flex:1;margin-top:0">${RATE.map(([kk, t]) => `<button data-v="${kk}" class="${v.v === kk ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+        ${spotsHtml(i, a, spots)}
         ${v.v === 'close' || v.v === 'reject' || v.note ? `<input data-act="vnote" placeholder="どこがだめか（任意）" value="${esc(v.note || '')}">` : ''}
         <button data-act="onbase" class="small-btn">この音で、ほかの所を指摘</button>
       </div>`;
@@ -919,7 +983,7 @@ function batchHtml(i, bat) {
   const single = groups.some(([k, as]) => as.length === 1 && !pk[k]);
   return `<div class="props batch">
     <div class="props-h">一括の確認 ${groups.length} 文（採用を決めた ${rated}/${groups.length}）</div>
-    <p class="muted small">同じ語を同じ直し方で直した文です。「元」と「新」を聞き比べ、案ごとの評価（◎○△×）と、その文で採るもの（元のまま／新）を別々に付けてください。評価は付けなくても構いません。</p>
+    <p class="muted small">同じ語を同じ直し方で直した文です。「元」と「新」を聞き比べ、案ごとの評価（ボタンの段は文全体、その下は指摘箇所ごと）と、その文で採るもの（元のまま／新）を別々に付けてください。評価は付けなくても構いません。</p>
     ${single ? '<button data-act="ballgood" class="small-btn">採用を決めていない文のうち、案が1つの文を全部「新」にする</button>' : ''}
     ${rows}
     ${sk ? `<div class="muted small" style="margin-top:8px">触っていない文:</div><ul class="skipped small">${sk}</ul>` : ''}
@@ -1018,9 +1082,13 @@ $('issues').addEventListener('click', async e => {
   }
   else if (act === 'golead') { const el = $('issues').querySelector(`.issue[data-id="${e.target.dataset.lead}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); else toast('「すべて」で探してください'); }
   else if (e.target.dataset.spot && a) {
-    i.spots = i.spots || {}; const sp = i.spots[a.id] = i.spots[a.id] || {};
+    i.spots = i.spots || {}; i.spots4 = true;     // spots4: ◎○△× の四段で付けた印（前の版の 良い/だめ と区別する）
+    const sp = i.spots[a.id] = i.spots[a.id] || {};
     const g = e.target.dataset.spot, sv = e.target.dataset.sv;
-    sp[g] = sp[g] === sv ? '' : sv;
+    const x = sentenceSpots(a.unit ?? i.unit, a.batch ? [i] : []).find(x => x.g.id === g) || { ids: [g] };
+    const cur = spotVal(i, a, x);
+    for (const id of x.ids) delete sp[id];        // 同じ所の古い指摘に付けた評価は、いまの指摘に移す
+    if (cur !== sv) sp[g] = sv;
     await touch(i);
   }
   else if (act === 'borig') {
@@ -1055,23 +1123,15 @@ $('issues').addEventListener('click', async e => {
     await touch(i);
   } else if (e.target.dataset.choice) {
     const c = e.target.dataset.choice;
-    // 押し間違いを防ぐ: 案に決めるときだけ確かめる（取り消し・全部不採用はそのまま）
+    // 押し間違いを防ぐ: 案に決めるときだけ確かめる（取り消し・全部不採用はそのまま）。
+    // 指摘箇所に △・× を付けた案なら、それも並べる（前に直した所が崩れたまま講に入らないように）
     if (c !== 'none' && i.decision?.choice !== c) {
       const a = (alts.get(i.id) || []).find(x => x.id === c);
-      if (!confirm(`「${a ? a.label : 'この案'}」に決めますか？\nMac に渡すと、この案が講に入ります。`)) return;
+      const bad = a ? sentenceSpots(i.unit).filter(x => ['close', 'reject'].includes(spotVal(i, a, x))) : [];
+      const warn = bad.length ? `\n\n指摘箇所に △・× があります: ${bad.map(x => `「${x.g.span?.text || x.g.kind}」${SPOT_WORD[spotVal(i, a, x)]}`).join(' ')}` : '';
+      if (!confirm(`「${a ? a.label : 'この案'}」に決めますか？\nMac に渡すと、この案が講に入ります。${warn}`)) return;
     }
-    if (i.decision?.choice === c) { i.decision = null; i.stage = 'answered'; i.resolution = null; }
-    else {
-      i.decision = { choice: c, instruction: c === 'none' ? (i.decision?.instruction || '') : '', at: new Date().toISOString() };
-      if (c === 'none') { i.stage = 'answered'; i.resolution = null; }
-      else { i.stage = 'done'; i.resolution = 'adopt:' + c; }
-    }
-    // まとめた案なら、同じ文のほかの指摘も同じ判断にする
-    for (const g of groupOf(i)) {
-      if (g.id === i.id) continue;
-      g.decision = i.decision ? { ...i.decision, via: i.id } : null; g.stage = i.stage; g.resolution = i.resolution;
-      g.unsent = true; g.updated = new Date().toISOString(); await db.put('issues', g);
-    }
+    await decide(i, c);
     await touch(i);
     if (c === 'none' && i.decision) $('issues').querySelector(`.issue[data-id="${i.id}"] textarea`)?.focus();
   }
@@ -1104,6 +1164,43 @@ $('issues').addEventListener('change', async e => {
 });
 async function touch(i) { i.unsent = true; i.updated = new Date().toISOString(); await db.put('issues', i); markDots(); renderIssues(); }
 
+// 最終判断: c は案のid か 'none'（全部不採用）。いまと同じものを渡すと取り消し。
+// まとめた案なら、同じ文のほかの指摘も同じ判断にする
+async function decide(i, c) {
+  const now = new Date().toISOString();
+  if (i.decision?.choice === c) { i.decision = null; i.stage = 'answered'; i.resolution = null; }
+  else {
+    i.decision = { choice: c, instruction: c === 'none' ? (i.decision?.instruction || '') : '', at: now };
+    if (c === 'none') { i.stage = 'answered'; i.resolution = null; }
+    else { i.stage = 'done'; i.resolution = 'adopt:' + c; }
+  }
+  for (const g of groupOf(i)) {
+    if (g.id === i.id) continue;
+    g.decision = i.decision ? { ...i.decision, via: i.id } : null; g.stage = i.stage; g.resolution = i.resolution;
+    g.unsent = true; g.updated = now; await db.put('issues', g);
+  }
+  i.unsent = true; i.updated = now; await db.put('issues', i);
+}
+
+// 「この案の音で、ほかの所を指摘」を保存したら、土台の案を採用にする（2026-12-10）。
+// その案を採る前提でほかの所を指摘しているので、戻って「この案にする」を押さなくてよい。
+// 一括の確認の音なら、その文の採用をその音にする。返り値は採用した案の名前（もう採用済みなら空）
+async function adoptBase(b) {
+  const A = issues.find(x => x.id === b.baseIssue);
+  const a = A && (alts.get(A.id) || []).find(x => x.id === b.baseAlt);
+  if (!a) return '';
+  if (a.batch) {
+    const pk = picksOf(A);
+    if (pk[a.unit] === a.id) return '';
+    A.bpick = { ...pk, [a.unit]: a.id }; A.bpickAt = new Date().toISOString();
+    A.unsent = true; A.updated = A.bpickAt; await db.put('issues', A);
+    return `一括の確認 #${a.unit + 1} の音`;
+  }
+  if (A.decision?.choice === a.id) return '';
+  await decide(A, a.id);
+  return a.label;
+}
+
 $('passed').onchange = async e => {
   ch.passed = e.target.checked; ch.passedChanged = true;
   if (ch.passed) ch.passedAt = new Date().toISOString(); else delete ch.passedAt;   // 済みの累積のグラフはこの日で止める
@@ -1135,10 +1232,21 @@ $('send').onclick = async () => {
   // 渡したあとの段階で書き出す（Macが読む時点では「返事待ち」になっているので）
   const nextStage = i => !i.unsent ? i.stage
     : (i.stage === 'new' || (i.stage === 'answered' && (i.decision?.choice === 'none' || Object.keys(picksOf(i)).length || Object.values(i.verdicts || {}).some(v => v.v || v.note)))) ? 'sent' : i.stage;
+  issues.forEach(normIssue);
+  // 文ごとの指摘箇所（アプリが部分評価に並べる順）。まだ片づいていない指摘の文だけ
+  const spotUnits = {};
+  for (const i of issues) {
+    if (i.stage === 'done' && !i.unsent) continue;
+    if (spotUnits[i.unit] == null) spotUnits[i.unit] = sentenceSpots(i.unit);
+  }
   const out = {
     format: 'tts-review/feedback', version: 1, exportedAt: new Date().toISOString(),
+    spotScale: 4,     // verdicts[].spots の値は good|ok|close|reject（◎○△×）。無ければ前の版の ok=良い／ng=だめ
     chapter: { id: ch.id, title: ch.title, audioId: ch.audioId, passed: !!ch.passed },
     settings: { delay: settings.delay },
+    sentenceSpots: Object.entries(spotUnits).filter(([, sp]) => sp.length).map(([u, sp]) => ({
+      unit: +u, spots: sp.map(x => ({ issue: x.g.id, also: x.ids.slice(1), s: x.s < 1e9 ? x.s : null, e: x.e < 1e9 ? x.e : null, text: x.g.span?.text || '', kind: x.g.kind, foreign: x.foreign })),
+    })),
     issues: issues.map(i => ({
       id: i.id, fresh: !!i.unsent, stage: nextStage(i), resolution: i.resolution || null,
       unit: i.unit, unitKey: i.unitKey, unitText: i.unitText, unitRead: i.unitRead, audioId: i.audioId,

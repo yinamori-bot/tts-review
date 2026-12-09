@@ -216,12 +216,22 @@ p { margin: 6px 0; }
 .batch .pbtn { font-size: 13px; }
 .batch .arow { align-items: center; }
 .skipped { margin: 4px 0 0; padding-left: 18px; }
-.spots { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-.spot { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.spot span { flex: 1; }
-.spot button { padding: 4px 12px; border-radius: 8px; font-size: 13px; }
-.spot button.on.ok { background: var(--s-done); color: #fff; border-color: var(--s-done); }
-.spot button.on.ng { background: var(--s-new); color: #fff; border-color: var(--s-new); }
+/* 評価の段の見出し（文全体の評価／指摘箇所の評価） */
+.vh { font-size: 12px; color: var(--muted); margin-top: 8px; }
+.vh span { font-size: 11px; }
+.alt .vh + .verdicts { margin-top: 3px; }
+/* 指摘箇所ごとの ◎○△×（記号だけ）。語は左、ボタンは右にそろえる */
+.spots { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.spots .vh { margin-top: 0; }
+.spot { display: flex; align-items: center; gap: 5px; font-size: 14px; }
+.spot .sl { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+.spot .sl small { font-size: 11px; color: var(--muted); margin-left: 3px; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
+.spot.mine .sl { font-weight: 700; }
+.spot button { flex: none; width: 40px; padding: 5px 0; border-radius: 8px; font-size: 15px; line-height: 1.2; }
+.spot button.on[data-sv="good"] { background: var(--s-done); color: #fff; border-color: var(--s-done); }
+.spot button.on[data-sv="ok"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.spot button.on[data-sv="close"] { background: var(--s-sent); color: #fff; border-color: var(--s-sent); }
+.spot button.on[data-sv="reject"] { background: var(--s-new); color: #fff; border-color: var(--s-new); }
 .issue .member { margin-top: 4px; padding-left: 8px; border-left: 3px solid var(--border); }
 .round { margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--muted, #888); }
 .alt .choices { margin-top: 6px; }
