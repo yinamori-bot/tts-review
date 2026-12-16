@@ -776,15 +776,17 @@ async function saveDraft(more) {
   // 新しく土台の案から指摘したら、その案を採用にする
   const adopted = !old && i.baseAlt ? await adoptBase(i) : '';
   const said = adopted ? `土台の「${adopted}」を採用にしました。` : '';
+  // 土台のカードが採用で「済み」になって消えたら、一覧はその次のカードの先頭へ送る
+  const after = adopted ? cardsAfter(i.baseIssue) : [];
   if (more) {
     const at = draft.at;
-    markDots(); renderIssues();
+    markDots(); renderIssues(); if (adopted) toNextIfGone(i.baseIssue, after);
     // 同じ案の音で続けて指摘するので、土台はそのまま引き継ぐ
     openSheet({ unit: i.unit, at, ...(i.baseAlt ? { ...base, baseUnit: i.unit } : {}) });
     toast(`${old ? '直しました' : '保存しました'}。${said}同じ文の別の箇所を選んでください`, said ? 4500 : 2600);
     return;
   }
-  closeSheet(); markDots(); renderIssues();
+  closeSheet(); markDots(); renderIssues(); if (adopted) toNextIfGone(i.baseIssue, after);
   toast(old ? '直しました' : said ? `指摘を保存し、${said}\nMacに渡すと、この案の音から作り直します` : filter === 'marked' && !$('v-issues').hidden ? '指摘を保存しました。「対応中」に移りました' : '指摘を保存しました（「指摘」タブ → Macに渡す）', said ? 5000 : 2600);
   } finally { saving = false; }
 }
@@ -1060,6 +1062,27 @@ $('issues').addEventListener('click', async e => {
   }
   const card = e.target.closest('.issue'); if (!card) return;
   const i = issues.find(x => x.id === card.dataset.id); if (!i) return;
+  const after = cardsAfter(i.id);
+  await onIssueClick(e, i);
+  toNextIfGone(i.id, after);
+});
+// 案に決めた・解決にした（「済み」では、対応中に戻した）ためにカードが一覧から消えたら、
+// 次のカードの先頭まで送る（2026-12-16）。消えた所に留まると、次のカードの途中から見ることになる。
+// 次のカードがない（最後のカードだった）ときは送らない。上の「Macに渡す」へは自分で戻る
+function cardsAfter(id) {
+  const ids = [...$('issues').querySelectorAll(':scope > .issue[data-id]')].map(c => c.dataset.id);
+  const k = ids.indexOf(id);
+  return k < 0 ? [] : ids.slice(k + 1);
+}
+function toNextIfGone(id, after) {
+  const box = $('issues');
+  if ($('v-issues').hidden || box.querySelector(`:scope > .issue[data-id="${id}"]`)) return;
+  const el = after.map(x => box.querySelector(`:scope > .issue[data-id="${x}"]`)).find(Boolean);
+  if (!el) return;
+  const top = el.getBoundingClientRect().top + window.scrollY - (document.querySelector('.topbar')?.offsetHeight || 0) - 8;
+  window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+}
+async function onIssueClick(e, i) {
   const altEl = e.target.closest('[data-alt]');
   const a = altEl ? (alts.get(i.id) || []).find(x => x.id === altEl.dataset.alt) : null;
   const act = e.target.dataset.act, v = e.target.dataset.v;
@@ -1135,7 +1158,7 @@ $('issues').addEventListener('click', async e => {
     await touch(i);
     if (c === 'none' && i.decision) $('issues').querySelector(`.issue[data-id="${i.id}"] textarea`)?.focus();
   }
-});
+}
 $('issues').addEventListener('change', async e => {
   const act = e.target.dataset.act;
   if (act === 'instr') {
