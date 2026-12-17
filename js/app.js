@@ -653,7 +653,9 @@ $('flag').onclick = () => {
   openSheet({ unit: findUnit(t), at: now });
 };
 
+let sheetY = null;     // シートを開いたときの一覧の位置（指摘画面から開いたときだけ）
 function openSheet(base) {
+  if ($('sheet').hidden) sheetY = $('v-issues').hidden ? null : window.scrollY;
   draft = Object.assign({ id: null, kind: '', span: null, reading: '', heard: '', pattern: '', heardPattern: '', gap: '', note: '', allSame: false, baseAlt: '', baseIssue: '', baseLabel: '' }, structuredClone(base));
   if (draft.baseAlt && draft.baseUnit == null) draft.baseUnit = draft.unit;   // 土台の音はこの文のもの（‹ › で文を移ったら土台は使わない）
   anchor = -1;
@@ -668,7 +670,13 @@ function openSheet(base) {
   $('sheet').hidden = false; $('sheet-bg').hidden = false;
   $('sheet').querySelector('.sheet-body').scrollTop = 0;
 }
-function closeSheet() { $('sheet').hidden = true; $('sheet-bg').hidden = true; draft = null; audio.pause(); stopSeg(); }
+function closeSheet() {
+  document.activeElement?.blur?.();
+  $('sheet').hidden = true; $('sheet-bg').hidden = true; draft = null; audio.pause(); stopSeg();
+  // 入力でキーボードが出ると、iPhone は後ろの一覧を送ってしまうことがある。開いたときの位置に戻す
+  if (sheetY != null && !$('v-issues').hidden) window.scrollTo(0, sheetY);
+  sheetY = null;
+}
 
 function renderSheetUnit() {
   const u = ch.units[draft.unit];
@@ -787,6 +795,7 @@ async function saveDraft(more) {
     return;
   }
   closeSheet(); markDots(); renderIssues(); if (adopted) toNextIfGone(i.baseIssue, after);
+  if (filter === 'marked' && !$('v-issues').hidden) toFirstMarked();
   toast(old ? '直しました' : said ? `指摘を保存し、${said}\nMacに渡すと、この案の音から作り直します` : filter === 'marked' && !$('v-issues').hidden ? '指摘を保存しました。「対応中」に移りました' : '指摘を保存しました（「指摘」タブ → Macに渡す）', said ? 5000 : 2600);
   } finally { saving = false; }
 }
@@ -805,7 +814,14 @@ $('s-delete').onclick = async () => {
 const issueScroll = {};
 const scrollKey = f => (ch?.id || '') + '|' + f;
 function saveIssueScroll() { issueScroll[scrollKey(filter)] = window.scrollY; }
-function restoreIssueScroll() { window.scrollTo(0, issueScroll[scrollKey(filter)] || 0); }
+// 指摘前だけは覚えた位置に戻さない: 指摘するとカードが消えて一覧が縮むので、覚えた位置は次のカードの途中や
+// もっと下になる。指摘前に戻ったら（帯の切り替え・「指摘」タブ・指摘の保存のあと）いつも先頭のカードから（2026-12-17）
+function restoreIssueScroll() { if (filter === 'marked') toFirstMarked(); else window.scrollTo(0, issueScroll[scrollKey(filter)] || 0); }
+const topbarH = () => document.querySelector('.topbar')?.offsetHeight || 0;
+function toFirstMarked() {
+  const el = $('issues').querySelector(':scope > .mcard');
+  window.scrollTo(0, el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - topbarH() - 8) : 0);
+}
 document.querySelectorAll('#filter button').forEach(b => b.onclick = () => {
   if (b.dataset.f === filter) return;
   saveIssueScroll();
@@ -1079,7 +1095,7 @@ function toNextIfGone(id, after) {
   if ($('v-issues').hidden || box.querySelector(`:scope > .issue[data-id="${id}"]`)) return;
   const el = after.map(x => box.querySelector(`:scope > .issue[data-id="${x}"]`)).find(Boolean);
   if (!el) return;
-  const top = el.getBoundingClientRect().top + window.scrollY - (document.querySelector('.topbar')?.offsetHeight || 0) - 8;
+  const top = el.getBoundingClientRect().top + window.scrollY - topbarH() - 8;
   window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
 }
 async function onIssueClick(e, i) {
