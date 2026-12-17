@@ -90,7 +90,6 @@ p { margin: 6px 0; }
 .sw-done { background: var(--viz-done); } .sw-open { background: var(--viz-open); }
 .ln { width: 18px; height: 0; border-top: 2px solid; display: inline-block; }
 .ln-done { border-color: var(--viz-done); } .ln-total { border-color: var(--muted); border-top-style: dashed; }
-.ln-after { border-color: var(--muted); border-top-style: dotted; opacity: .7; }
 .pg-row { margin: 6px 0 10px; }
 .pg-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
 .pg-head .muted { font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -98,6 +97,17 @@ p { margin: 6px 0; }
 .pg-track i { display: block; height: 100%; min-width: 2px; }
 .pg-track i:last-child { border-radius: 0 4px 4px 0; }
 .pg-track .s-done { background: var(--viz-done); } .pg-track .s-open { background: var(--viz-open); }
+/* 最初の合格まで: 講を行、日数・指摘・済み/日を列にした横の棒 */
+.pp-note { font-size: 12px; margin: 0 0 8px; line-height: 1.5; }
+.pp-row { display: grid; grid-template-columns: 54px repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; min-height: 30px; }
+.pp-head { min-height: 0; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.pp-l { font-size: 14px; line-height: 1.2; }
+.pp-l small { display: block; font-size: 11px; color: var(--muted); }
+.pp-c { display: flex; align-items: center; gap: 4px; min-width: 0; height: 100%; border-left: 1px solid var(--border); }
+.pp-c i { display: block; flex: 0 0 auto; height: 12px; min-width: 2px; border-radius: 0 4px 4px 0; }
+.pp-c b { font-weight: 400; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 合格前（今日までの途中の数）は斜線の棒。色は講の色のまま */
+.pp-row.pending i { background-image: repeating-linear-gradient(-45deg, transparent 0 3px, var(--surface) 3px 5px); }
 .viz-line svg { display: block; width: 100%; touch-action: pan-y; }
 .viz-line text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .viz-line .lbl { fill: var(--text); font-size: 12px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }   /* 線と重なっても読めるよう、地の色でふちどる */

@@ -85,10 +85,10 @@ let pgData = null;
 function renderProgress(list, allIssues) {
   const card = $('progress');
   if (!card) return;          // 古い index.html が残っている間（更新の途中）は描かない
-  const rows = list.map(c => {
+  const rows = list.map((c, idx) => {
     const mine = allIssues.filter(i => i.chapter === c.id);
     const done = mine.filter(i => i.stage === 'done').length;
-    return { c, label: chapLabel(c), done, open: mine.length - done };
+    return { c, idx, label: chapLabel(c), done, open: mine.length - done };
   }).filter(r => r.done + r.open);
   card.hidden = !rows.length;
   if (!rows.length) { pgData = null; return; }
@@ -101,21 +101,37 @@ function renderProgress(list, allIssues) {
   const days = [];
   for (let d = new Date(first + 'T12:00:00'), end = dayKey(Date.now()); dayKey(d) <= end; d.setDate(d.getDate() + 1)) days.push(dayKey(d));
   // 色は講の並び順で固定（講が増えても前の講の色は変わらない）。9講目からは灰色
+  const colorOf = idx => idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)';
+  const doneDays = c => its.filter(i => i.chapter === c.id).map(doneAt).filter(Boolean).map(dayKey);
+  // 最初に「この講は合格」を出した日。合格の日を持たない講（記録を始める前に合格にした講）は、最後に済みになった日とみなす
+  const passOf = (c, ds) => {
+    const p = c.firstPassedAt ? dayKey(c.firstPassedAt) : !c.passed ? null : c.passedAt ? dayKey(c.passedAt) : ds.slice().sort().at(-1);
+    return p && startOf(c) && p < startOf(c) ? startOf(c) : p;
+  };
+  // 済みの累積の線は、最初の合格の日で止める（2026-12-17。合格のあとの済みは、上の棒と下の「その日に済み」に入る）
   const lines = list.map((c, idx) => {
-    const ds = its.filter(i => i.chapter === c.id).map(doneAt).filter(Boolean).map(dayKey);
-    // 最初に「この講は合格」を出した日（pass）。そこまでは実線、そこから今日までは薄い点線（2026-12-17）。
-    // 合格の日を持たない講（記録を始める前に合格にした講）は、最後に済みになった日を合格の日とみなす
-    const pass = c.firstPassedAt ? dayKey(c.firstPassedAt) : !c.passed ? null : c.passedAt ? dayKey(c.passedAt) : ds.slice().sort().at(-1);
-    return { label: chapLabel(c), color: idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)', ds, start: startOf(c), pass };
+    const ds = doneDays(c);
+    return { label: chapLabel(c), color: colorOf(idx), ds, start: startOf(c), pass: passOf(c, ds), guess: c.passed && !c.firstPassedAt && !c.passedAt };
   }).filter(l => l.ds.length);
   const allDone = lines.flatMap(l => l.ds);
-  const series = days.map(k => ({ k, v: lines.map(l => k < l.start ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
+  const series = days.map(k => ({ k, v: lines.map(l => k < l.start || (l.pass && k > l.pass) ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
   lines.forEach((l, j) => {
     l.first = series.findIndex(s => s.v[j] != null); l.last = series.findLastIndex(s => s.v[j] != null);
     l.passIdx = l.pass ? series.findIndex(s => s.k >= l.pass && s.v[j] != null) : -1;   // 合格の点（無ければ -1）
   });
-  pgData = { rows, lines, series };
-  drawBars(); drawLine(); drawDay(); drawTable();
+  // 講ごとの、最初の合格まで: 日数（音を最初に作った日から合格の日まで、両端を含む）・指摘の数・済みの速さ（件/日）。
+  // まだ合格していない講は今日まで（途中）
+  const today = dayKey(Date.now());
+  const span = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5) + 1;
+  const passes = rows.map(r => {
+    const c = r.c, ds = doneDays(c), pass = passOf(c, ds), end = pass || today, start = startOf(c) || end;
+    const nDays = Math.max(1, span(start, end));
+    const issues = its.filter(i => i.chapter === c.id && dayKey(i.created) <= end).length;
+    const done = ds.filter(d => d <= end).length;
+    return { label: r.label, color: colorOf(r.idx), start, pass, days: nDays, issues, done, rate: done / nDays, guess: c.passed && !c.firstPassedAt && !c.passedAt };
+  });
+  pgData = { rows, lines, series, passes };
+  drawBars(); drawLine(); drawPass(); drawDay(); drawTable();
 }
 
 const tip = (html, x, y) => {
@@ -162,33 +178,25 @@ const mdLabel = k => { const [, m, d] = k.split('-'); return `${+m}月${+d}日`;
 function drawLine() {
   const box = $('pg-line'), { series, lines } = pgData;
   const n = series.length;
-  const passed = lines.some(l => l.passIdx >= 0);
-  $('pg-line-legend').innerHTML = lines.map(l => `<span><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)}</span>`).join('')
-    + (passed ? '<span><i class="ln ln-after"></i>合格のあと</span>' : '');
+  $('pg-line-legend').innerHTML = lines.map(l => `<span><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)}</span>`).join('');
   const direct = lines.length <= 4;          // 4 講までは右端に名札、それより多いときは凡例だけ
-  // 合格のあとの線は、右端（今日の点）に件数だけを出す。今日はじめて合格した講は、右端に「合格 件数」。
-  // 名札を出さないとき（5 講から）も、その分の余白をとる
-  const afterTag = l => l.passIdx >= 0 && l.passIdx < l.last && l.last === n - 1;
+  // 線は最初の合格の日で止め、その点に「合格 件数」。今日はじめて合格した講は右端に出すので、名札を出さないとき（5 講から）もその分の余白をとる
   const passToday = l => l.passIdx >= 0 && l.passIdx === n - 1;
   const { step, top } = niceTop(Math.max(1, ...series.flatMap(s => s.v.filter(v => v != null))));
   // 「合格 件数」は点の上に出す。上の端に近い点があるときは、上の余白を広げてその場所をあける
   const highPass = lines.some((l, j) => l.passIdx >= 0 && series[l.passIdx].v[j] / top > 0.85);
   const W = Math.max(260, box.clientWidth || 320), H = highPass ? 204 : 190;
-  const L = 34, R = direct ? 92 : lines.some(passToday) ? 64 : lines.some(afterTag) ? 40 : 16, T = highPass ? 26 : 12, B = 24, pw = W - L - R, ph = H - T - B;
+  const L = 34, R = direct ? 92 : lines.some(passToday) ? 64 : 16, T = highPass ? 26 : 12, B = 24, pw = W - L - R, ph = H - T - B;
   const x = i => L + (n === 1 ? pw / 2 : i * pw / (n - 1));
   const y = v => T + ph - v / top * ph;
   let g = gridY(top, step, y, L, pw) + dayLabels(series, x, H, pw);
-  const dot = (i, v, c, op = 1) => `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${c}" stroke="var(--surface)" stroke-width="2"${op < 1 ? ` opacity="${op}"` : ''}/>`;
+  const dot = (i, v, c) => `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${c}" stroke="var(--surface)" stroke-width="2"/>`;
   const path = ps => ps.map(([i, v], k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   lines.forEach((l, j) => {
-    const pts = series.map((s, i) => [i, s.v[j]]).filter(([, v]) => v != null);   // 起点から今日まで
+    const pts = series.map((s, i) => [i, s.v[j]]).filter(([, v]) => v != null);   // 起点から最初の合格の日（合格前なら今日）まで
     const p = l.passIdx;
-    const solid = p < 0 ? pts : pts.filter(([i]) => i <= p), after = p < 0 ? [] : pts.filter(([i]) => i >= p);
-    g += `<path d="${path(solid)}" fill="none" stroke="${l.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-    // 合格のあと: 同じ色の薄い点線。点は今日の点だけ（薄く）
-    if (after.length > 1) g += `<path d="${path(after)}" fill="none" stroke="${l.color}" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round" opacity=".5"/>`
-      + dot(...after.at(-1), l.color, .5);
-    if (n <= 40) g += solid.map(([i, v]) => dot(i, v, l.color)).join('');
+    g += `<path d="${path(pts)}" fill="none" stroke="${l.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (n <= 40) g += pts.map(([i, v]) => dot(i, v, l.color)).join('');
     else if (p >= 0) g += dot(p, series[p].v[j], l.color);
     if (p >= 0 && !passToday(l)) {   // 最初の合格の点の上に「合格 件数」。左右の端では内側へ寄せる
       const ex = x(p), ey = y(series[p].v[j]), t = `合格 ${series[p].v[j]}`;
@@ -197,12 +205,11 @@ function drawLine() {
       g += `<text class="lbl" x="${anchor === 'start' ? ex - 6 : anchor === 'end' ? ex + 6 : ex}" y="${ey - 9}" text-anchor="${anchor}">${t}</text>`;
     }
   });
-  // 右端の札: 名札（4 講まで）は「講 件数」、合格のあとの線は件数だけ。重なるときは間をあける
+  // 右端の札: 名札（4 講まで）は「講 件数」、今日はじめて合格した講は「合格 件数」。重なるときは間をあける
   const tags = lines.map((l, j) => {
     if (l.last !== n - 1) return null;
     const v = series[n - 1].v[j];
     if (passToday(l)) return { t: `合格 ${v}`, y: y(v) };
-    if (l.passIdx >= 0) return { t: String(v), y: y(v) };
     return direct && { t: `${l.label} ${v}`, y: y(v) };
   }).filter(Boolean).sort((a, b) => a.y - b.y);
   for (let i = 1; i < tags.length; i++) if (tags[i].y - tags[i - 1].y < 15) tags[i].y = tags[i - 1].y + 15;
@@ -210,7 +217,7 @@ function drawLine() {
   g += `<line class="cross" id="pg-cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/>`
      + `<rect x="${L - 10}" y="0" width="${pw + 20}" height="${H}" fill="transparent" id="pg-hit"/>`;
   const last = series[n - 1];
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="済みの累積: ${lines.map((l, j) => `${esc(l.label)} ${series[l.last].v[j]} 件${l.passIdx >= 0 ? `（${mdLabel(series[l.passIdx].k)}に合格、そのとき ${series[l.passIdx].v[j]} 件）` : ''}`).join('、')}">${g}</svg>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="済みの累積: ${lines.map((l, j) => `${esc(l.label)} ${series[l.last].v[j]} 件${l.passIdx >= 0 ? `（${mdLabel(series[l.passIdx].k)}に合格）` : ''}`).join('、')}">${g}</svg>`;
   const svg = box.querySelector('svg'), cross = $('pg-cross');
   const move = e => {
     const sb = svg.getBoundingClientRect(), cb = $('progress').getBoundingClientRect();
@@ -218,12 +225,39 @@ function drawLine() {
     const i = Math.max(0, Math.min(n - 1, Math.round(n === 1 ? 0 : (px - L) / pw * (n - 1))));
     const s = series[i];
     cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
-    tip(`<b>${mdLabel(s.k)}</b>${lines.map((l, j) => s.v[j] == null ? '' : `<div><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)} <b>${s.v[j]}</b> 件${i === l.passIdx ? '・合格' : l.passIdx >= 0 && i > l.passIdx ? '（合格のあと）' : ''}</div>`).join('')}`,
+    tip(`<b>${mdLabel(s.k)}</b>${lines.map((l, j) => s.v[j] == null ? '' : `<div><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)} <b>${s.v[j]}</b> 件${i === l.passIdx ? '・合格' : ''}</div>`).join('')}`,
       sb.left - cb.left + x(i) * sb.width / W, sb.top - cb.top + y(Math.max(0, ...s.v.filter(v => v != null))) * sb.height / H);
   };
   const hit = $('pg-hit');
   hit.onpointermove = hit.onpointerdown = move;
   hit.onpointerleave = () => { cross.setAttribute('visibility', 'hidden'); tip(null); };
+}
+
+// 講ごとの最初の合格まで: 日数・指摘・済み/日 を、講を行にして横の棒で並べる（3 つは単位が違うので、列ごとに長さをそろえる）。
+// 棒の色は済みの累積の線と同じ講の色。まだ合格していない講は今日までの数で、棒を薄くする
+const rateTxt = v => v.toFixed(1);
+function drawPass() {
+  const box = $('pg-pass');
+  if (!box) return;          // 古い index.html が残っている間（更新の途中）は描かない
+  const ps = pgData.passes;
+  const cols = [['days', '日数', v => `${v}日`], ['issues', '指摘', v => `${v}`], ['rate', '済み/日', rateTxt]];
+  const max = Object.fromEntries(cols.map(([k]) => [k, Math.max(...ps.map(p => p[k])) || 1]));
+  const head = `<div class="pp-row pp-head"><span></span>${cols.map(([, h]) => `<span>${h}</span>`).join('')}</div>`;
+  box.innerHTML = head + ps.map((p, n) => `<div class="pp-row${p.pass ? '' : ' pending'}" data-n="${n}">
+      <span class="pp-l">${esc(p.label)}${p.pass ? '' : '<small>合格前</small>'}</span>
+      ${cols.map(([k, , f]) => `<span class="pp-c"><i style="flex-basis:calc((100% - 40px) * ${(p[k] / max[k]).toFixed(4)});background-color:${p.color}"></i><b>${f(p[k])}</b></span>`).join('')}
+    </div>`).join('');
+  box.setAttribute('aria-label', '最初の合格まで: ' + ps.map(p => `${p.label}${p.pass ? ' ' : '（合格前、今日まで）'}${p.days}日・指摘 ${p.issues} 件・1日に ${rateTxt(p.rate)} 件済み`).join('、'));
+  box.querySelectorAll('.pp-row[data-n]').forEach(el => {
+    const show = e => {
+      const p = ps[+el.dataset.n], cb = $('progress').getBoundingClientRect(), rb = el.getBoundingClientRect();
+      const when = p.pass ? `${mdLabel(p.start)}〜${mdLabel(p.pass)}に合格（${p.days}日）${p.guess ? '<div class="muted small">合格の日は、最後に済みになった日とみなしました</div>' : ''}`
+        : `${mdLabel(p.start)}から今日まで（${p.days}日・まだ合格していない）`;
+      tip(`<b>${esc(p.label)}</b><div>${when}</div><div>指摘 <b>${p.issues}</b> 件</div><div>済み <b>${p.done}</b> 件 ÷ ${p.days}日 ＝ <b>${rateTxt(p.rate)}</b> 件/日</div>`,
+        (e.clientX ?? rb.left + rb.width / 2) - cb.left, rb.top - cb.top);
+    };
+    el.onpointerenter = el.onpointerdown = show; el.onpointerleave = () => tip(null);
+  });
 }
 
 function drawDay() {
@@ -261,7 +295,9 @@ function drawDay() {
 
 function drawTable() {
   const { rows, series, lines } = pgData;
+  const { passes } = pgData, md = k => { const [, m, d] = k.split('-'); return `${+m}/${+d}`; };
   $('pg-table').innerHTML = `<table><tr><th>講</th><th>済み</th><th>対応中</th></tr>${rows.map(r => `<tr><td>${esc(r.label)}</td><td>${r.done}</td><td>${r.open}</td></tr>`).join('')}</table>`
+    + `<table><tr><th>講</th><th>合格の日</th><th>日数</th><th>指摘</th><th>済み</th><th>済み/日</th></tr>${passes.map(p => `<tr><td>${esc(p.label)}</td><td>${p.pass ? md(p.pass) + (p.guess ? '?' : '') : '合格前'}</td><td>${p.days}</td><td>${p.issues}</td><td>${p.done}</td><td>${rateTxt(p.rate)}</td></tr>`).join('')}</table>`
     + `<table><tr><th>日</th>${lines.map(l => `<th>${esc(l.label)}</th>`).join('')}<th>その日の済み</th></tr>${series.map(s => { const [, m, d] = s.k.split('-'); return `<tr><td>${+m}/${+d}</td>${s.v.map(v => `<td>${v ?? ''}</td>`).join('')}<td>${s.day}</td></tr>`; }).join('')}</table>`;
 }
 let pgResize;
