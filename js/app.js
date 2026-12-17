@@ -103,13 +103,17 @@ function renderProgress(list, allIssues) {
   // 色は講の並び順で固定（講が増えても前の講の色は変わらない）。9講目からは灰色
   const lines = list.map((c, idx) => {
     const ds = its.filter(i => i.chapter === c.id).map(doneAt).filter(Boolean).map(dayKey);
-    // 合格の講は合格にした日で線を止める。合格の日を持たない講（記録を始める前に合格にした講）は、最後に済みになった日で止める
-    const end = !c.passed ? null : c.passedAt ? dayKey(c.passedAt) : ds.slice().sort().at(-1);
-    return { label: chapLabel(c), color: idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)', ds, start: startOf(c), end, endGuess: c.passed && !c.passedAt };
+    // 最初に「この講は合格」を出した日（pass）。そこまでは実線、そこから今日までは薄い点線（2026-12-17）。
+    // 合格の日を持たない講（記録を始める前に合格にした講）は、最後に済みになった日を合格の日とみなす
+    const pass = c.firstPassedAt ? dayKey(c.firstPassedAt) : !c.passed ? null : c.passedAt ? dayKey(c.passedAt) : ds.slice().sort().at(-1);
+    return { label: chapLabel(c), color: idx < 8 ? `var(--cat-${idx + 1})` : 'var(--muted)', ds, start: startOf(c), pass };
   }).filter(l => l.ds.length);
   const allDone = lines.flatMap(l => l.ds);
-  const series = days.map(k => ({ k, v: lines.map(l => (l.end && k > l.end) || k < l.start ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
-  lines.forEach((l, j) => { l.first = series.findIndex(s => s.v[j] != null); l.last = series.findLastIndex(s => s.v[j] != null); });
+  const series = days.map(k => ({ k, v: lines.map(l => k < l.start ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
+  lines.forEach((l, j) => {
+    l.first = series.findIndex(s => s.v[j] != null); l.last = series.findLastIndex(s => s.v[j] != null);
+    l.passIdx = l.pass ? series.findIndex(s => s.k >= l.pass && s.v[j] != null) : -1;   // 合格の点（無ければ -1）
+  });
   pgData = { rows, lines, series };
   drawBars(); drawLine(); drawDay(); drawTable();
 }
@@ -157,33 +161,56 @@ const mdLabel = k => { const [, m, d] = k.split('-'); return `${+m}月${+d}日`;
 
 function drawLine() {
   const box = $('pg-line'), { series, lines } = pgData;
-  $('pg-line-legend').innerHTML = lines.map(l => `<span><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)}</span>`).join('');
-  const direct = lines.length <= 4;          // 4 講までは右端に名札、それより多いときは凡例だけ
-  const W = Math.max(260, box.clientWidth || 320), H = 190;
-  const L = 34, R = direct ? 92 : 16, T = 12, B = 24, pw = W - L - R, ph = H - T - B;
-  const { step, top } = niceTop(Math.max(1, ...series.flatMap(s => s.v.filter(v => v != null))));
   const n = series.length;
+  const passed = lines.some(l => l.passIdx >= 0);
+  $('pg-line-legend').innerHTML = lines.map(l => `<span><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)}</span>`).join('')
+    + (passed ? '<span><i class="ln ln-after"></i>合格のあと</span>' : '');
+  const direct = lines.length <= 4;          // 4 講までは右端に名札、それより多いときは凡例だけ
+  // 合格のあとの線は、右端（今日の点）に件数だけを出す。今日はじめて合格した講は、右端に「合格 件数」。
+  // 名札を出さないとき（5 講から）も、その分の余白をとる
+  const afterTag = l => l.passIdx >= 0 && l.passIdx < l.last && l.last === n - 1;
+  const passToday = l => l.passIdx >= 0 && l.passIdx === n - 1;
+  const { step, top } = niceTop(Math.max(1, ...series.flatMap(s => s.v.filter(v => v != null))));
+  // 「合格 件数」は点の上に出す。上の端に近い点があるときは、上の余白を広げてその場所をあける
+  const highPass = lines.some((l, j) => l.passIdx >= 0 && series[l.passIdx].v[j] / top > 0.85);
+  const W = Math.max(260, box.clientWidth || 320), H = highPass ? 204 : 190;
+  const L = 34, R = direct ? 92 : lines.some(passToday) ? 64 : lines.some(afterTag) ? 40 : 16, T = highPass ? 26 : 12, B = 24, pw = W - L - R, ph = H - T - B;
   const x = i => L + (n === 1 ? pw / 2 : i * pw / (n - 1));
   const y = v => T + ph - v / top * ph;
   let g = gridY(top, step, y, L, pw) + dayLabels(series, x, H, pw);
+  const dot = (i, v, c, op = 1) => `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${c}" stroke="var(--surface)" stroke-width="2"${op < 1 ? ` opacity="${op}"` : ''}/>`;
+  const path = ps => ps.map(([i, v], k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   lines.forEach((l, j) => {
-    const pts = series.map((s, i) => [i, s.v[j]]).filter(([, v]) => v != null);   // 起点から止める日まで
-    g += `<path d="${pts.map(([i, v], k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}" fill="none" stroke="${l.color}" stroke-width="2"/>`;
-    if (n <= 40) g += pts.map(([i, v]) => `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${l.color}" stroke="var(--surface)" stroke-width="2"/>`).join('');
-    if (l.end) {   // 線の終わりに「合格」。上に余地が無いときは右に
-      const ex = x(l.last), ey = y(series[l.last].v[j]);
-      g += ey - 9 < T + 10 ? `<text class="lbl" x="${ex + 8}" y="${ey + 4}">合格</text>` : `<text class="lbl" x="${ex}" y="${ey - 9}" text-anchor="middle">合格</text>`;
+    const pts = series.map((s, i) => [i, s.v[j]]).filter(([, v]) => v != null);   // 起点から今日まで
+    const p = l.passIdx;
+    const solid = p < 0 ? pts : pts.filter(([i]) => i <= p), after = p < 0 ? [] : pts.filter(([i]) => i >= p);
+    g += `<path d="${path(solid)}" fill="none" stroke="${l.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    // 合格のあと: 同じ色の薄い点線。点は今日の点だけ（薄く）
+    if (after.length > 1) g += `<path d="${path(after)}" fill="none" stroke="${l.color}" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round" opacity=".5"/>`
+      + dot(...after.at(-1), l.color, .5);
+    if (n <= 40) g += solid.map(([i, v]) => dot(i, v, l.color)).join('');
+    else if (p >= 0) g += dot(p, series[p].v[j], l.color);
+    if (p >= 0 && !passToday(l)) {   // 最初の合格の点の上に「合格 件数」。左右の端では内側へ寄せる
+      const ex = x(p), ey = y(series[p].v[j]), t = `合格 ${series[p].v[j]}`;
+      const half = [...t].reduce((a, c) => a + (c > '\u2000' ? 12 : 7), 0) / 2;   // 12px の字: 漢字 12、数字と空白 7 くらい
+      const anchor = ex - half < 4 ? 'start' : ex + half > W - 4 ? 'end' : 'middle';
+      g += `<text class="lbl" x="${anchor === 'start' ? ex - 6 : anchor === 'end' ? ex + 6 : ex}" y="${ey - 9}" text-anchor="${anchor}">${t}</text>`;
     }
   });
-  if (direct) {   // 右端の名札（重なるときは間をあける）
-    const tags = lines.map((l, j) => l.last === n - 1 && { t: `${l.label} ${series[n - 1].v[j]}`, y: y(series[n - 1].v[j]) }).filter(Boolean).sort((a, b) => a.y - b.y);
-    for (let i = 1; i < tags.length; i++) if (tags[i].y - tags[i - 1].y < 15) tags[i].y = tags[i - 1].y + 15;
-    g += tags.map(t => `<text class="lbl" x="${x(n - 1) + 8}" y="${t.y + 4}">${esc(t.t)}</text>`).join('');
-  }
+  // 右端の札: 名札（4 講まで）は「講 件数」、合格のあとの線は件数だけ。重なるときは間をあける
+  const tags = lines.map((l, j) => {
+    if (l.last !== n - 1) return null;
+    const v = series[n - 1].v[j];
+    if (passToday(l)) return { t: `合格 ${v}`, y: y(v) };
+    if (l.passIdx >= 0) return { t: String(v), y: y(v) };
+    return direct && { t: `${l.label} ${v}`, y: y(v) };
+  }).filter(Boolean).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < tags.length; i++) if (tags[i].y - tags[i - 1].y < 15) tags[i].y = tags[i - 1].y + 15;
+  g += tags.map(t => `<text class="lbl" x="${x(n - 1) + 8}" y="${t.y + 4}">${esc(t.t)}</text>`).join('');
   g += `<line class="cross" id="pg-cross" x1="0" x2="0" y1="${T}" y2="${T + ph}" visibility="hidden"/>`
      + `<rect x="${L - 10}" y="0" width="${pw + 20}" height="${H}" fill="transparent" id="pg-hit"/>`;
   const last = series[n - 1];
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="済みの累積: ${lines.map((l, j) => `${esc(l.label)} ${series[l.last].v[j]} 件${l.end ? '（合格）' : ''}`).join('、')}">${g}</svg>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="済みの累積: ${lines.map((l, j) => `${esc(l.label)} ${series[l.last].v[j]} 件${l.passIdx >= 0 ? `（${mdLabel(series[l.passIdx].k)}に合格、そのとき ${series[l.passIdx].v[j]} 件）` : ''}`).join('、')}">${g}</svg>`;
   const svg = box.querySelector('svg'), cross = $('pg-cross');
   const move = e => {
     const sb = svg.getBoundingClientRect(), cb = $('progress').getBoundingClientRect();
@@ -191,7 +218,7 @@ function drawLine() {
     const i = Math.max(0, Math.min(n - 1, Math.round(n === 1 ? 0 : (px - L) / pw * (n - 1))));
     const s = series[i];
     cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
-    tip(`<b>${mdLabel(s.k)}</b>${lines.map((l, j) => s.v[j] == null ? '' : `<div><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)} <b>${s.v[j]}</b> 件${i === l.last && l.end ? '・合格' : ''}</div>`).join('')}`,
+    tip(`<b>${mdLabel(s.k)}</b>${lines.map((l, j) => s.v[j] == null ? '' : `<div><i class="ln" style="border-color:${l.color}"></i>${esc(l.label)} <b>${s.v[j]}</b> 件${i === l.passIdx ? '・合格' : l.passIdx >= 0 && i > l.passIdx ? '（合格のあと）' : ''}</div>`).join('')}`,
       sb.left - cb.left + x(i) * sb.width / W, sb.top - cb.top + y(Math.max(0, ...s.v.filter(v => v != null))) * sb.height / H);
   };
   const hit = $('pg-hit');
@@ -280,7 +307,7 @@ async function importChapter(d) {
     id: d.id, title: d.title, heading: d.heading, album: d.album, artist: d.artist, folder: d.folder || '',
     audioId: d.audioId, audioFile: d.audioFile, audioSize: d.audioSize, duration: d.duration,
     units: d.units, importedAt: new Date().toISOString(),
-    hasAudio: false, passed: old?.passed || false, ...(old?.passedAt ? { passedAt: old.passedAt } : {}), ...(d.firstBuilt || old?.firstBuilt ? { firstBuilt: d.firstBuilt || old.firstBuilt } : {}), prevAudioId: null,
+    hasAudio: false, passed: old?.passed || false, ...(old?.passedAt ? { passedAt: old.passedAt } : {}), ...(old?.firstPassedAt ? { firstPassedAt: old.firstPassedAt } : {}), ...(d.firstBuilt || old?.firstBuilt ? { firstBuilt: d.firstBuilt || old.firstBuilt } : {}), prevAudioId: null,
   };
   if (old && old.audioId === d.audioId) { c.hasAudio = old.hasAudio; c.prevAudioId = old.prevAudioId; }
   else if (old) {
@@ -316,7 +343,7 @@ async function importReply(d) {
     if (!c) return `${d.chapter}: この講はまだ入っていません`;
     const said = [], md = t => { const dt = new Date(t); return `${dt.getMonth() + 1}月${dt.getDate()}日`; };
     if (d.passedAt) {
-      if (c.passed) { c.passedAt = d.passedAt; said.push(`合格の日を ${md(d.passedAt)}`); }
+      if (c.passed) { c.passedAt = c.firstPassedAt = d.passedAt; said.push(`合格の日を ${md(d.passedAt)}`); }
       else said.push('（まだ合格になっていないので、合格の日は入れませんでした）');
     }
     if (d.firstBuilt) { c.firstBuilt = d.firstBuilt; said.push(`音を最初に作った日を ${md(d.firstBuilt + 'T12:00:00')}`); }
@@ -1242,7 +1269,17 @@ async function adoptBase(b) {
 
 $('passed').onchange = async e => {
   ch.passed = e.target.checked; ch.passedChanged = true;
-  if (ch.passed) ch.passedAt = new Date().toISOString(); else delete ch.passedAt;   // 済みの累積のグラフはこの日で止める
+  const now = new Date().toISOString();
+  if (ch.passed) {
+    ch.passedAt = now;
+    // 最初の合格の日（済みの累積のグラフは、この日まで実線、それからは薄い点線）。外して付け直しても変えない
+    if (!ch.firstPassedAt) ch.firstPassedAt = now;
+  } else {
+    // 合格を出したその日のうちに外したら、押し間違いとみなして最初の合格の日も消す
+    if (ch.firstPassedAt && ch.firstPassedAt === ch.passedAt && dayKey(ch.firstPassedAt) === dayKey(now)) delete ch.firstPassedAt;
+    else if (!ch.firstPassedAt && ch.passedAt) ch.firstPassedAt = ch.passedAt;   // 前の版で付けた合格: 外しても最初の合格の日は残す
+    delete ch.passedAt;
+  }
   await db.put('chapters', ch);
 };
 

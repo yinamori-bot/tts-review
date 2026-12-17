@@ -84,12 +84,13 @@ p { margin: 6px 0; }
 
 /* 進み具合のグラフ */
 .viz { position: relative; }
-.viz-legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
-.viz-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.viz-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
+.viz-legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .sw-done { background: var(--viz-done); } .sw-open { background: var(--viz-open); }
 .ln { width: 18px; height: 0; border-top: 2px solid; display: inline-block; }
 .ln-done { border-color: var(--viz-done); } .ln-total { border-color: var(--muted); border-top-style: dashed; }
+.ln-after { border-color: var(--muted); border-top-style: dotted; opacity: .7; }
 .pg-row { margin: 6px 0 10px; }
 .pg-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
 .pg-head .muted { font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -99,7 +100,7 @@ p { margin: 6px 0; }
 .pg-track .s-done { background: var(--viz-done); } .pg-track .s-open { background: var(--viz-open); }
 .viz-line svg { display: block; width: 100%; touch-action: pan-y; }
 .viz-line text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.viz-line .lbl { fill: var(--text); font-size: 12px; }
+.viz-line .lbl { fill: var(--text); font-size: 12px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }   /* 線と重なっても読めるよう、地の色でふちどる */
 .viz-line .grid { stroke: var(--border); stroke-width: 1; }
 .viz-line .cross { stroke: var(--muted); stroke-width: 1; }
 .viz-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; line-height: 1.5; box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; font-variant-numeric: tabular-nums; }
