@@ -783,7 +783,8 @@ function openSheet(base) {
   $('s-note').value = draft.note;
   $('s-allsame').checked = !!draft.allSame;
   $('s-at').textContent = draft.at != null ? `再生位置 ${fmt(draft.at)}` : '';
-  $('s-base-lbl').textContent = draft.baseAlt ? `土台: ${draft.baseLabel}。この案の音を聞いて、おかしい所を指摘してください。${draft.id ? '' : '保存すると、この案を採用にします（戻って「この案にする」を押さなくてよい）。'}直した所はそのまま残すよう作ります` : '';
+  $('s-base-lbl').textContent = draft.baseAlt ? `土台: ${draft.baseLabel}。この案の音を聞いて、おかしい所を指摘してください。${draft.id ? '' : '保存すると、この案を採用にします（戻って「この案にする」を押さなくてよい）。'}直した所はそのまま残すよう作ります`
+    : draft.origOf ? `元の音（いまの講の音）で指摘します。${draft.id ? '' : '保存すると、一括の確認のこの文は「元のまま」を採用にします。'}` : '';
   renderSheetUnit(); renderKind(); renderPat(); renderHPat();
   $('sheet').hidden = false; $('sheet-bg').hidden = false;
   $('sheet').querySelector('.sheet-body').scrollTop = 0;
@@ -811,7 +812,7 @@ function renderSheetUnit() {
   }).join('');
   $('s-read').textContent = u.read !== u.display ? `合成器に渡した字: ${u.read}` : '';
   $('s-prev').disabled = draft.unit <= 0; $('s-next').disabled = draft.unit >= ch.units.length - 1;
-  $('s-base').hidden = !onBase();
+  $('s-base').hidden = !onBase() && !onOrig(); $('s-base-play').hidden = !onBase();
   // 同じ文にもう指摘があれば、新しく作らずにそれを直せるようにする
   const same = issuesOn(draft.unit).filter(i => i.id !== draft.id);
   const box = $('s-existing');
@@ -845,6 +846,7 @@ $('s-prev').onclick = () => { draft.unit--; draft.span = null; anchor = -1; rend
 $('s-next').onclick = () => { draft.unit++; draft.span = null; anchor = -1; renderSheetUnit(); };
 $('s-hear').onclick = () => onBase() ? playBase($('s-hear')) : playUnit(draft.unit);
 const onBase = () => !!(draft?.baseAlt && draft.unit === draft.baseUnit);
+const onOrig = () => !!(draft?.origOf && draft.unit === draft.origUnit);     // 一括の確認の元の音から開いた（‹ › で移ったら外す）
 function playBase(btn) { const a = [...alts.values()].flat().find(x => x.id === draft?.baseAlt); if (a) playAlt(a, btn); }
 $('s-base-play').onclick = () => playBase($('s-base-play'));
 
@@ -887,6 +889,7 @@ async function saveDraft(more) {
   const old = draft.id ? issues.find(i => i.id === draft.id) : null;
   // 土台の案はその文の音。‹ › でほかの文に移って指摘したなら、土台は付けない
   const base = onBase() ? { baseAlt: draft.baseAlt, baseIssue: draft.baseIssue || '', baseLabel: draft.baseLabel || '' } : { baseAlt: '', baseIssue: '', baseLabel: '' };
+  const orig = onOrig() ? { origOf: draft.origOf, origUnit: draft.origUnit } : null;     // 一括の確認の元の音から
   const i = Object.assign(old || { id: uid(), chapter: ch.id, created: now, stage: 'new', replies: [], verdicts: {} }, {
     unit: draft.unit, unitText: u.display, unitRead: u.read, unitKey: u.key, t0: u.t0,
     at: draft.at, kind: draft.kind, span: draft.span, reading: draft.reading, heard: draft.heard,
@@ -901,20 +904,21 @@ async function saveDraft(more) {
   unmark(i.unit);
   // 新しく土台の案から指摘したら、その案を採用にする
   const adopted = !old && i.baseAlt ? await adoptBase(i) : '';
-  const said = adopted ? `土台の「${adopted}」を採用にしました。` : '';
+  const kept = !old && orig ? await keepOrig(orig.origOf, orig.origUnit) : '';
+  const said = adopted ? `土台の「${adopted}」を採用にしました。` : kept;
   // 土台のカードが採用で「済み」になって消えたら、一覧はその次のカードの先頭へ送る
   const after = adopted ? cardsAfter(i.baseIssue) : [];
   if (more) {
     const at = draft.at;
     markDots(); renderIssues(); if (adopted) toNextIfGone(i.baseIssue, after);
     // 同じ案の音で続けて指摘するので、土台はそのまま引き継ぐ
-    openSheet({ unit: i.unit, at, ...(i.baseAlt ? { ...base, baseUnit: i.unit } : {}) });
+    openSheet({ unit: i.unit, at, ...(i.baseAlt ? { ...base, baseUnit: i.unit } : {}), ...(orig || {}) });
     toast(`${old ? '直しました' : '保存しました'}。${said}同じ文の別の箇所を選んでください`, said ? 4500 : 2600);
     return;
   }
   closeSheet(); markDots(); renderIssues(); if (adopted) toNextIfGone(i.baseIssue, after);
   if (filter === 'marked' && !$('v-issues').hidden) toFirstMarked();
-  toast(old ? '直しました' : said ? `指摘を保存し、${said}\nMacに渡すと、この案の音から作り直します` : filter === 'marked' && !$('v-issues').hidden ? '指摘を保存しました。「対応中」に移りました' : '指摘を保存しました（「指摘」タブ → Macに渡す）', said ? 5000 : 2600);
+  toast(old ? '直しました' : said ? `指摘を保存し、${said}${adopted ? '\nMacに渡すと、この案の音から作り直します' : ''}` : filter === 'marked' && !$('v-issues').hidden ? '指摘を保存しました。「対応中」に移りました' : '指摘を保存しました（「指摘」タブ → Macに渡す）', said ? 5000 : 2600);
   } finally { saving = false; }
 }
 $('s-save').onclick = () => saveDraft(false);
@@ -1089,6 +1093,10 @@ function picksOf(i) {
   for (const a of (alts.get(i.id) || [])) if (a.batch && i.verdicts?.[a.id]?.v === 'good' && p[a.unit] == null) p[a.unit] = a.id;
   return p;
 }
+// 一括の確認の「元」（いまの講のその文の音）も、案と同じく評価と「この音で、ほかの所を指摘」ができる（2026-12-18）。
+// 元の音も良いので「元のまま」を採る文があるため。評価は verdicts / spots に 'orig:文の番号' の名前で入る（案のidと並ぶ）
+const ORIG = 'orig:';
+const origAlt = k => ({ id: ORIG + k, unit: k, batch: true, orig: true, label: `元の音（#${k + 1}）` });
 function batchHtml(i, bat) {
   const groups = batchGroups(bat);
   const pk = picksOf(i);
@@ -1096,21 +1104,25 @@ function batchHtml(i, bat) {
   const rows = groups.map(([k, as]) => {
     const u = ch.units[k];
     const spots = sentenceSpots(k, [i]);
-    const cands = as.map((a, n) => {
+    // 元・新（案1…）の評価の段。pb は左の ▶ の丸（元はいまの講のその文を鳴らす）
+    const blk = (a, head, pb) => {
       const v = i.verdicts[a.id] || {};
-      return `<div class="balt" data-alt="${a.id}">
-        ${as.length > 1 || a.note ? `<div class="small muted">${as.length > 1 ? `案${n + 1}` : ''}${as.length > 1 && a.note ? '・' : ''}${esc(a.note || '')}</div>` : ''}
-        <div class="arow"><button class="pbtn" data-act="alt" title="直した音">${as.length > 1 ? n + 1 : '新'}</button>
+      return `<div class="balt${a.orig ? ' borig' : ''}" data-alt="${a.id}">
+        ${head ? `<div class="small muted">${head}</div>` : ''}
+        <div class="arow">${pb}
           <div class="verdicts" style="flex:1;margin-top:0">${RATE.map(([kk, t]) => `<button data-v="${kk}" class="${v.v === kk ? 'on' : ''}">${t}</button>`).join('')}</div></div>
         ${spotsHtml(i, a, spots)}
         ${v.v === 'close' || v.v === 'reject' || v.note ? `<input data-act="vnote" placeholder="どこがだめか（任意）" value="${esc(v.note || '')}">` : ''}
         <button data-act="onbase" class="small-btn">この音で、ほかの所を指摘</button>
       </div>`;
-    }).join('');
+    };
+    const cands = blk(origAlt(k), '', `<button class="pbtn" data-act="borig" data-k="${k}" title="元の音">元</button>`)
+      + as.map((a, n) => blk(a, as.length > 1 || a.note ? `${as.length > 1 ? `案${n + 1}` : ''}${as.length > 1 && a.note ? '・' : ''}${esc(a.note || '')}` : '',
+        `<button class="pbtn" data-act="alt" title="直した音">${as.length > 1 ? n + 1 : '新'}</button>`)).join('');
     const opts = [['orig', '元のまま'], ...as.map((a, n) => [a.id, as.length > 1 ? `案${n + 1}` : '新'])];
     return `<div class="alt bunit">
       <div class="small muted">#${k + 1}・${fmt(u?.t0 ?? 0)}${as.length > 1 ? `・案 ${as.length} つ` : ''}</div>
-      <div class="arow"><button class="pbtn" data-act="borig" data-k="${k}" title="元の音">元</button><div class="btxt" style="flex:1">${esc(as[0].unitText || u?.display || '')}</div></div>
+      <div class="btxt">${esc(as[0].unitText || u?.display || '')}</div>
       ${cands}
       <div class="bpick"><span class="small muted">採用</span>${opts.map(([id, t]) => `<button data-bpick="${id}" data-k="${k}" class="${pk[k] === id ? 'on' + (id === 'orig' ? ' orig' : '') : ''}">${pk[k] === id ? '★ ' : ''}${t}</button>`).join('')}</div>
     </div>`;
@@ -1119,7 +1131,7 @@ function batchHtml(i, bat) {
   const single = groups.some(([k, as]) => as.length === 1 && !pk[k]);
   return `<div class="props batch">
     <div class="props-h">一括の確認 ${groups.length} 文（採用を決めた ${rated}/${groups.length}）</div>
-    <p class="muted small">同じ語を同じ直し方で直した文です。「元」と「新」を聞き比べ、案ごとの評価（ボタンの段は文全体、その下は指摘箇所ごと）と、その文で採るもの（元のまま／新）を別々に付けてください。評価は付けなくても構いません。</p>
+    <p class="muted small">同じ語を同じ直し方で直した文です。「元」と「新」を聞き比べ、それぞれの評価（ボタンの段は文全体、その下は指摘箇所ごと）と、その文で採るもの（元のまま／新）を別々に付けてください。評価は付けなくても構いません。</p>
     ${single ? '<button data-act="ballgood" class="small-btn">採用を決めていない文のうち、案が1つの文を全部「新」にする</button>' : ''}
     ${rows}
     ${sk ? `<div class="muted small" style="margin-top:8px">触っていない文:</div><ul class="skipped small">${sk}</ul>` : ''}
@@ -1217,8 +1229,8 @@ function toNextIfGone(id, after) {
   window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
 }
 async function onIssueClick(e, i) {
-  const altEl = e.target.closest('[data-alt]');
-  const a = altEl ? (alts.get(i.id) || []).find(x => x.id === altEl.dataset.alt) : null;
+  const aid = e.target.closest('[data-alt]')?.dataset.alt;
+  const a = !aid ? null : aid.startsWith(ORIG) ? origAlt(+aid.slice(ORIG.length)) : (alts.get(i.id) || []).find(x => x.id === aid);
   const act = e.target.dataset.act, v = e.target.dataset.v;
   if (act === 'orig') {
     const btn = e.target;
@@ -1233,6 +1245,8 @@ async function onIssueClick(e, i) {
   else if (act === 'alt') playAlt(a, e.target);
   // 直した所は良いが、ほかの語（多くは直した語のすぐ後ろ）がおかしい案: その案を土台にして指摘する。
   // 講に入れて組み直すのを待たずに、次の直しを頼める（Mac は土台の案の字から作り、両方を満たす取りを探す）
+  // 元の音で指摘: ふつうの新しい指摘（いまの講の音に対して）。保存すると、一括の確認のこの文は「元のまま」を採る
+  else if (act === 'onbase' && a?.orig) openSheet({ unit: a.unit, at: ch.units[a.unit]?.t0 ?? i.t0, origOf: i.id, origUnit: a.unit });
   else if (act === 'onbase' && a) {
     const k = a.unit ?? i.unit;
     openSheet({ unit: k, at: ch.units[k]?.t0 ?? i.t0, baseAlt: a.id, baseIssue: i.id, baseLabel: a.label + (a.batch ? '（一括の確認）' : '') });
@@ -1342,6 +1356,15 @@ async function decide(i, c) {
 // 「この案の音で、ほかの所を指摘」を保存したら、土台の案を採用にする（2026-12-10）。
 // その案を採る前提でほかの所を指摘しているので、戻って「この案にする」を押さなくてよい。
 // 一括の確認の音なら、その文の採用をその音にする。返り値は採用した案の名前（もう採用済みなら空）
+// 一括の確認の元の音から指摘したら、その文の採用を「元のまま」にする。返り値は知らせる文（もう元のままなら空）
+async function keepOrig(id, k) {
+  const A = issues.find(x => x.id === id); if (!A) return '';
+  const pk = picksOf(A);
+  if (pk[k] === 'orig') return '';
+  A.bpick = { ...pk, [k]: 'orig' }; A.bpickAt = new Date().toISOString();
+  A.unsent = true; A.updated = A.bpickAt; await db.put('issues', A);
+  return `一括の確認 #${k + 1} の採用を「元のまま」にしました。`;
+}
 async function adoptBase(b) {
   const A = issues.find(x => x.id === b.baseIssue);
   const a = A && (alts.get(A.id) || []).find(x => x.id === b.baseAlt);
