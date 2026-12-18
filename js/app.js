@@ -640,7 +640,8 @@ function updateTime() {
   if (!seeking) $('seek').value = d ? Math.round(audio.currentTime / d * 1000) : 0;
   if (Date.now() - lastPosSave > 3000) savePos();
 }
-function savePos() { if (ch && audio.src && !seg) { db.save('pos:' + ch.id, audio.currentTime); lastPosSave = Date.now(); } }
+// 読み込み前（音を入れ直した直後など）は currentTime が 0 なので、合わせる予定の位置を覚える
+function savePos() { if (ch && audio.src && !seg) { db.save('pos:' + ch.id, pendingSeek ?? audio.currentTime); lastPosSave = Date.now(); } }
 audio.addEventListener('play', () => { $('play').textContent = '❚❚'; requestAnimationFrame(tick); });
 audio.addEventListener('pause', () => { $('play').textContent = '▶'; $('follow').hidden = true; savePos(); updateTime(); });
 audio.addEventListener('timeupdate', () => { if (document.hidden) tick(); });
@@ -649,7 +650,7 @@ audio.addEventListener('ended', () => { $('play').textContent = '▶'; });
 function stopSeg() { seg = null; audio.muted = false; }
 $('play').onclick = () => {
   altAudio.pause();
-  if (audio.paused) { stopSeg(); audio.play(); } else audio.pause();
+  if (audio.paused) { stopSeg(); wantMain = Date.now(); playMain(); } else audio.pause();
 };
 $('rew').onclick = () => { stopSeg(); seekTo(Math.max(0, audio.currentTime - settings.skip)); manualScrollAt = 0; updateTime(); setCur(findUnit(audio.currentTime)); };
 $('fwd').onclick = () => { stopSeg(); seekTo(Math.min(audio.duration || 1e9, audio.currentTime + settings.skip)); manualScrollAt = 0; updateTime(); setCur(findUnit(audio.currentTime)); };
@@ -680,7 +681,8 @@ function playRange(t0, t1, then) {
   const start = Math.max(0, t0 - 0.05);
   seekTo(start);
   seg = { start, end: t1 + 0.15, then };
-  audio.play().catch(() => {});
+  wantMain = Date.now();
+  playMain();
 }
 function playUnit(k, then) { const u = ch.units[k]; playRange(u.t0, u.t1, then); }
 function playAlt(a, btn) {
@@ -691,8 +693,61 @@ function playAlt(a, btn) {
   document.querySelectorAll('.playing-btn').forEach(b => b.classList.remove('playing-btn'));
   btn?.classList.add('playing-btn');
   altAudio.onended = altAudio.onpause = () => btn?.classList.remove('playing-btn');
-  altAudio.play().catch(() => {});
+  altCur = { a, btn }; wantAlt = Date.now();
+  altAudio.play().catch(e => { if (e?.name === 'NotSupportedError') healAlt(url); else if (e?.name === 'NotAllowedError') toast(AGAIN, 4000); });
 }
+
+// iPhone は、アプリを裏に回すと、IndexedDB から出した音（Blob）を読めなくすることがある。そうなると
+// 元の音も案も鳴らない（2026-12-18、指摘の画面で「元」が鳴らなくなった）。アプリを開き直すまで直らない。
+// アプリに戻ってきたときと、鳴らせなかったときに、音を IndexedDB から出し直す。押してすぐなら、そのまま鳴らし直す
+// 一つの失敗は、鳴らせなかった知らせ（play の失敗）と error の両方で届くので、同じ URL では一度だけ出し直す
+let wantMain = 0, wantAlt = 0, altCur = null, mainHealAt = 0, altHealAt = 0, hiddenAt = 0, mainBad = '', altBad = '';
+const justAsked = t => Date.now() - t < 8000;
+const AGAIN = '音を読み込み直しました。もう一度押してください';    // 出し直したあと、iPhone が押した操作の外では鳴らさないとき
+function playMain() { const src = audio.src; audio.play().catch(e => { if (e?.name === 'NotSupportedError') healMain(src); else if (e?.name === 'NotAllowedError') toast(AGAIN, 4000); }); }
+async function reloadMain(play) {
+  if (!ch) return;
+  const id = ch.id;
+  const a = await db.get('audio', id).catch(() => null);
+  if (!a || ch?.id !== id) return;
+  const t = pendingSeek ?? (seg ? seg.start : (audio.currentTime || db.load('pos:' + id, 0)));
+  if (!play) { stopSeg(); document.querySelectorAll('.playing-btn').forEach(b => b.classList.remove('playing-btn')); }
+  if (audioURL) URL.revokeObjectURL(audioURL);
+  audioURL = URL.createObjectURL(a.blob);
+  pendingSeek = t;
+  audio.src = audioURL; audio.playbackRate = settings.rate;
+  if (play) playMain(); else updateTime();
+}
+function healMain(src = audio.src) {
+  if (!ch || !src || src !== audio.src || src === mainBad) return;   // もう出し直した・同じ失敗
+  mainBad = src;
+  if (Date.now() - mainHealAt < 5000) {          // 出し直しても読めない
+    if (justAsked(wantMain)) toast('音が読めません。アプリを閉じて開き直してください', 6000);
+    return;
+  }
+  mainHealAt = Date.now();
+  reloadMain(justAsked(wantMain));
+}
+audio.addEventListener('error', () => healMain());
+async function reloadAlts() {
+  for (const url of altURLs.values()) URL.revokeObjectURL(url);
+  altURLs.clear();
+  const byId = new Map([...alts.values()].flat().map(a => [a.id, a]));
+  for (const a of await db.all('alts').catch(() => [])) if (byId.has(a.id)) byId.get(a.id).blob = a.blob;
+}
+async function healAlt(src = altAudio.src) {
+  const cur = altCur;
+  if (!cur || !src || src !== altAudio.src || src === altBad) return;
+  altBad = src;
+  if (Date.now() - altHealAt < 5000) {
+    if (justAsked(wantAlt)) toast('案の音が読めません。アプリを閉じて開き直してください', 6000);
+    return;
+  }
+  altHealAt = Date.now();
+  await reloadAlts();
+  if (altCur === cur && justAsked(wantAlt)) playAlt(cur.a, cur.btn);
+}
+altAudio.addEventListener('error', () => healAlt());
 
 function setMediaSession() {
   if (!('mediaSession' in navigator)) return;
@@ -1402,7 +1457,13 @@ $('del-ch').onclick = async () => {
   goHome(); toast('消しました');
 };
 window.addEventListener('pagehide', savePos);
-document.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { savePos(); hiddenAt = Date.now(); return; }
+  // 裏から戻ってきたら、止まっている音を出し直しておく（鳴らしている途中なら触らない）
+  if (!ch || !hiddenAt || Date.now() - hiddenAt < 5000 || !audio.paused || !altAudio.paused) return;
+  hiddenAt = 0;
+  reloadMain(false); reloadAlts();
+});
 
 // ---------------------------------------------------------------- 起動
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
