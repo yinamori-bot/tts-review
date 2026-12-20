@@ -372,9 +372,9 @@ async function importAudio(f) {
 
 async function importReply(d) {
   let n = 0, na = 0;
-  // Mac から合格の日を直す（合格の日を記録する前に合格にした講のため）。合格になっている講だけ
-  // 講の日付を Mac から直す: 合格の日（passedAt、合格の講だけ）と、音を最初に作った日（firstBuilt、YYYY-MM-DD）
-  if ((d.passedAt || d.firstBuilt) && d.chapter) {
+  // 講の日付を Mac から直す: 合格の日（passedAt、いま合格の講だけ。最初の合格の日も同じ日になる）、
+  // 最初の合格の日（firstPassedAt、合格を外した講にも入る）、音を最初に作った日（firstBuilt、YYYY-MM-DD）
+  if ((d.passedAt || d.firstPassedAt || d.firstBuilt) && d.chapter) {
     const c = await db.get('chapters', d.chapter);
     if (!c) return `${d.chapter}: この講はまだ入っていません`;
     const said = [], md = t => { const dt = new Date(t); return `${dt.getMonth() + 1}月${dt.getDate()}日`; };
@@ -382,6 +382,7 @@ async function importReply(d) {
       if (c.passed) { c.passedAt = c.firstPassedAt = d.passedAt; said.push(`合格の日を ${md(d.passedAt)}`); }
       else said.push('（まだ合格になっていないので、合格の日は入れませんでした）');
     }
+    if (d.firstPassedAt) { c.firstPassedAt = d.firstPassedAt; said.push(`最初の合格の日を ${md(d.firstPassedAt)}`); }
     if (d.firstBuilt) { c.firstBuilt = d.firstBuilt; said.push(`音を最初に作った日を ${md(d.firstBuilt + 'T12:00:00')}`); }
     await db.put('chapters', c);
     if (!(d.items || []).length) return `${chapLabel(c)}: ${said.join('、')} にしました`;
@@ -1386,12 +1387,16 @@ $('passed').onchange = async e => {
   const now = new Date().toISOString();
   if (ch.passed) {
     ch.passedAt = now;
-    // 最初の合格の日（済みの累積のグラフは、この日まで実線、それからは薄い点線）。外して付け直しても変えない
+    // 最初の合格の日（進み具合の「済みの累積」と「最初の合格まで」は、この日で止める）。外しても、付け直しても変えない
     if (!ch.firstPassedAt) ch.firstPassedAt = now;
   } else {
-    // 合格を出したその日のうちに外したら、押し間違いとみなして最初の合格の日も消す
-    if (ch.firstPassedAt && ch.firstPassedAt === ch.passedAt && dayKey(ch.firstPassedAt) === dayKey(now)) delete ch.firstPassedAt;
-    else if (!ch.firstPassedAt && ch.passedAt) ch.firstPassedAt = ch.passedAt;   // 前の版で付けた合格: 外しても最初の合格の日は残す
+    // 外しても最初の合格の日は残す（指摘が見つかって合格を外した講も、グラフは最初の合格まで。2026-12-20）。
+    // 付けてから 1 分以内に外したときだけ、押し間違いとみなして消す
+    if (ch.firstPassedAt && ch.firstPassedAt === ch.passedAt && new Date(now) - new Date(ch.firstPassedAt) < 60e3) delete ch.firstPassedAt;
+    else if (!ch.firstPassedAt) {   // 前の版で付けた合格: その日（日を持たなければ、最後に済みになった日）を最初の合格の日にする
+      const p = ch.passedAt || issues.map(doneAt).filter(Boolean).sort().at(-1);
+      if (p) ch.firstPassedAt = p;
+    }
     delete ch.passedAt;
   }
   await db.put('chapters', ch);
