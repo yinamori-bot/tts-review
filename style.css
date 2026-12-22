@@ -112,6 +112,9 @@ p { margin: 6px 0; }
 .viz-line text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .viz-line .lbl { fill: var(--text); font-size: 12px; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }   /* 線と重なっても読めるよう、地の色でふちどる */
 .viz-line .grid { stroke: var(--border); stroke-width: 1; }
+.ln-avg { border-color: var(--text); }
+.viz-line .avg, .viz-line .avg-halo { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.viz-line .avg-halo { stroke: var(--surface); stroke-width: 5; }
 .viz-line .cross { stroke: var(--muted); stroke-width: 1; }
 .viz-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; line-height: 1.5; box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .viz-tip .sw, .viz-tip .ln { margin-right: 6px; vertical-align: middle; }

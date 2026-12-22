@@ -115,6 +115,8 @@ function renderProgress(list, allIssues) {
   }).filter(l => l.ds.length);
   const allDone = lines.flatMap(l => l.ds);
   const series = days.map(k => ({ k, v: lines.map(l => k < l.start || (l.pass && k > l.pass) ? null : l.ds.filter(x => x <= k).length), day: allDone.filter(x => x === k).length }));
+  // 1週間平均: その日までの 7 日の平均（済みが無かった日は 0 として数える）。7 日そろうまでは出さない
+  series.forEach((s, i) => { s.avg = i < 6 ? null : series.slice(i - 6, i + 1).reduce((a, x) => a + x.day, 0) / 7; });
   lines.forEach((l, j) => {
     l.first = series.findIndex(s => s.v[j] != null); l.last = series.findLastIndex(s => s.v[j] != null);
     l.passIdx = l.pass ? series.findIndex(s => s.k >= l.pass && s.v[j] != null) : -1;   // 合格の点（無ければ -1）
@@ -262,8 +264,11 @@ function drawPass() {
 
 function drawDay() {
   const box = $('pg-day'), { series } = pgData;
+  const avgs = series.map((s, i) => [i, s.avg]).filter(([, v]) => v != null);
+  const lg = $('pg-day-legend');
+  if (lg) lg.innerHTML = avgs.length ? '<span><i class="sw sw-done"></i>その日の数</span><span><i class="ln ln-avg"></i>1週間平均（その日までの7日）</span>' : '';
   const W = Math.max(260, box.clientWidth || 320), H = 150;
-  const L = 34, R = 16, T = 12, B = 24, pw = W - L - R, ph = H - T - B;
+  const L = 34, R = avgs.length ? 38 : 16, T = 12, B = 24, pw = W - L - R, ph = H - T - B;
   const { step, top } = niceTop(Math.max(1, ...series.map(s => s.day)));
   const n = series.length, slot = pw / n, bw = Math.max(2, Math.min(28, slot - 2));
   const x = i => L + slot * (i + 0.5);
@@ -275,18 +280,25 @@ function drawDay() {
     const h = ph - (y(s.day) - T), r = Math.min(4, bw / 2, h), x0 = x(i) - bw / 2, y0 = y(s.day), yb = T + ph;
     g += `<path d="M${x0},${yb}V${y0 + r}Q${x0},${y0} ${x0 + r},${y0}H${x0 + bw - r}Q${x0 + bw},${y0} ${x0 + bw},${y0 + r}V${yb}Z" fill="var(--viz-done)"/>`;
   });
+  // 1週間平均の線。棒の上を通るので、地の色でふちどって見分けられるようにする。右端に今日の値
+  if (avgs.length) {
+    const d = avgs.map(([i, v], k) => `${k ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(''), [li, lv] = avgs.at(-1);
+    g += `<path d="${d}" class="avg-halo"/><path d="${d}" class="avg"/>`
+       + `<circle cx="${x(li)}" cy="${y(lv)}" r="4" fill="var(--text)" stroke="var(--surface)" stroke-width="2"/>`
+       + `<text class="lbl" x="${x(li) + 9}" y="${y(lv) + 4}">${lv.toFixed(1)}</text>`;
+  }
   g += `<rect x="${L}" y="${T}" width="0" height="${ph}" fill="var(--text)" opacity=".06" id="pg-dayhl"/>`
      + `<rect x="${L}" y="0" width="${pw}" height="${H}" fill="transparent" id="pg-dayhit"/>`;
   const sum = series.reduce((a, s) => a + s.day, 0);
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="その日に済みになった数（すべての講、合わせて ${sum} 件）">${g}</svg>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="その日に済みになった数（すべての講、合わせて ${sum} 件${avgs.length ? `、いまの1週間平均は 1日 ${avgs.at(-1)[1].toFixed(1)} 件` : ''}）">${g}</svg>`;
   const svg = box.querySelector('svg'), hl = $('pg-dayhl');
   const move = e => {
     const sb = svg.getBoundingClientRect(), cb = $('progress').getBoundingClientRect();
     const i = Math.max(0, Math.min(n - 1, Math.floor(((e.clientX - sb.left) * W / sb.width - L) / slot)));
     const s = series[i];
     hl.setAttribute('x', L + slot * i); hl.setAttribute('width', slot);
-    tip(`<b>${mdLabel(s.k)}</b><div><i class="sw sw-done"></i>済みになった <b>${s.day}</b> 件</div>`,
-      sb.left - cb.left + x(i) * sb.width / W, sb.top - cb.top + y(s.day) * sb.height / H);
+    tip(`<b>${mdLabel(s.k)}</b><div><i class="sw sw-done"></i>済みになった <b>${s.day}</b> 件</div>${s.avg == null ? '' : `<div><i class="ln ln-avg"></i>1週間平均 <b>${s.avg.toFixed(1)}</b> 件/日</div>`}`,
+      sb.left - cb.left + x(i) * sb.width / W, sb.top - cb.top + y(Math.max(s.day, s.avg ?? 0)) * sb.height / H);
   };
   const hit = $('pg-dayhit');
   hit.onpointermove = hit.onpointerdown = move;
@@ -298,7 +310,7 @@ function drawTable() {
   const { passes } = pgData, md = k => { const [, m, d] = k.split('-'); return `${+m}/${+d}`; };
   $('pg-table').innerHTML = `<table><tr><th>講</th><th>済み</th><th>対応中</th></tr>${rows.map(r => `<tr><td>${esc(r.label)}</td><td>${r.done}</td><td>${r.open}</td></tr>`).join('')}</table>`
     + `<table><tr><th>講</th><th>合格の日</th><th>日数</th><th>指摘</th><th>済み</th><th>済み/日</th></tr>${passes.map(p => `<tr><td>${esc(p.label)}</td><td>${p.pass ? md(p.pass) + (p.guess ? '?' : '') : '合格前'}</td><td>${p.days}</td><td>${p.issues}</td><td>${p.done}</td><td>${rateTxt(p.rate)}</td></tr>`).join('')}</table>`
-    + `<table><tr><th>日</th>${lines.map(l => `<th>${esc(l.label)}</th>`).join('')}<th>その日の済み</th></tr>${series.map(s => { const [, m, d] = s.k.split('-'); return `<tr><td>${+m}/${+d}</td>${s.v.map(v => `<td>${v ?? ''}</td>`).join('')}<td>${s.day}</td></tr>`; }).join('')}</table>`;
+    + `<table><tr><th>日</th>${lines.map(l => `<th>${esc(l.label)}</th>`).join('')}<th>その日の済み</th><th>1週間平均</th></tr>${series.map(s => { const [, m, d] = s.k.split('-'); return `<tr><td>${+m}/${+d}</td>${s.v.map(v => `<td>${v ?? ''}</td>`).join('')}<td>${s.day}</td><td>${s.avg == null ? '' : s.avg.toFixed(1)}</td></tr>`; }).join('')}</table>`;
 }
 let pgResize;
 window.addEventListener('resize', () => { clearTimeout(pgResize); pgResize = setTimeout(() => { if (pgData && !$('v-home').hidden) { drawLine(); drawDay(); } }, 150); });
