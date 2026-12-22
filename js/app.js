@@ -1001,6 +1001,18 @@ function normIssue(i) {
 }
 const groupOf = i => (i.group || [i.id]).map(id => issues.find(x => x.id === id)).filter(Boolean);
 
+// 別の文の指摘 lead を一括でこの文（text）に当てたとき、当てた語はどの指摘の語か。
+// まとめた案では一括の確認が代表の指摘に付くが、当てた語は仲間の指摘の語のことがある（第6講 #1: 代表は「第6講」、当てたのは「ゴルゴタの」）。
+// この文にある語を選び（「この文以降の同じ語も」の付いたものを先に）、どれも無ければ代表の語のまま（「開悟と」を「開悟を」の文に当てたときなど）。
+// also は、代表の名前で付けてあった前の評価も読むため
+function farWords(lead, text) {
+  const has = groupOf(lead).filter(g => g.span?.text && text.includes(g.span.text));
+  const same = has.filter(g => g.allSame);
+  const hit = same.length ? same : has;
+  if (!hit.length) return [{ g: lead, also: [] }];
+  return hit.map((g, n) => ({ g, also: n === 0 && !hit.includes(lead) ? [lead.id] : [] }));
+}
+
 // この文の指摘箇所: 案ごとに部分評価を付ける所。文は丸ごと作り直すので、前に直した所が崩れることがある。
 // そこで、その文でこれまでに指摘した所を全部並べる（同じ所・同じ種類は新しい指摘だけ）。ほかの文の指摘でも、
 // 一括の確認でこの文に当てて採った語や、土台にした一括の音の語は、この文の中で探して入れる。並びは文に出てくる順。
@@ -1016,17 +1028,18 @@ function sentenceSpots(k, extra = []) {
     if (Object.entries(picksOf(g)).some(([u, c]) => +u === k && c !== 'orig')) far.add(g);
   }
   for (const g of issues) if (g.unit === k && g.baseIssue) { const b = issues.find(x => x.id === g.baseIssue); if (b && b.unit !== k) far.add(b); }
-  for (const g of far) {
+  for (const lead of far) for (const { g, also } of farWords(lead, text)) {
     const t = g.span?.text || '', p = t ? text.indexOf(t) : -1;
     const s = p >= 0 ? [...text.slice(0, p)].length : 1e9;
-    cand.push({ g, s, e: p >= 0 ? s + [...t].length - 1 : 1e9, foreign: true });
+    cand.push({ g, s, e: p >= 0 ? s + [...t].length - 1 : 1e9, foreign: true, also });
   }
   // 同じ所・同じ種類は、いちばん新しい指摘にまとめる（行ったり来たりで同じ語を二度指摘した前の版のため）
   const key = x => x.s < 1e9 ? `${x.s}|${x.e}|${x.g.kind}` : `-|${x.g.kind}|${x.foreign ? x.g.span?.text : ''}`;
   const m = new Map();
   for (const x of cand.sort((a, b) => (b.g.created || '').localeCompare(a.g.created || ''))) {
     const kk = key(x);
-    if (m.has(kk)) m.get(kk).ids.push(x.g.id); else m.set(kk, { ...x, ids: [x.g.id] });
+    const ids = [x.g.id, ...(x.also || [])];
+    if (m.has(kk)) m.get(kk).ids.push(...ids); else m.set(kk, { ...x, ids });
   }
   return [...m.values()].sort((a, b) => a.s - b.s || a.e - b.e || (a.g.created || '').localeCompare(b.g.created || ''));
 }
