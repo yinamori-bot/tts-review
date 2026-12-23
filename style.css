@@ -27,20 +27,23 @@
   --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; }
+/* ページそのものは送らず、見出し（.topbar）と再生バー（.player）の間の枠（.scroll）だけを送る。
+   ページを送る作りで見出しと再生バーを sticky・fixed で留めると、iPhone で留めた所が付いてこず、
+   再生バーが本文の途中に浮くことがあった（2026-12-23） */
+html, body { margin: 0; overflow: hidden; overscroll-behavior: none; }
 body {
+  position: fixed; inset: 0; display: flex; flex-direction: column;
   background: var(--bg); color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
   font-size: 17px; line-height: 1.6;
-  padding-bottom: calc(env(safe-area-inset-bottom) + 24px);
 }
-body.has-player { padding-bottom: calc(env(safe-area-inset-bottom) + 150px); }
+.scroll { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
+body.has-player:not(.tab-issues) .scroll { padding-bottom: 60px; }   /* 再生バーの上に出る「印・指摘・現在地へ」の分 */
 body.tab-issues .player { display: none; }
-body.has-player.tab-issues { padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
 button, select, input, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
-.topbar { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); padding-top: env(safe-area-inset-top); }
+.topbar { flex: none; position: relative; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); padding-top: env(safe-area-inset-top); }
 .topbar-inner { max-width: 760px; margin: 0 auto; padding: 8px 12px 0; }
 .topbar .row { display: flex; align-items: center; gap: 4px; min-height: 40px; }
 h1 { font-size: 16px; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -141,7 +144,7 @@ p { margin: 6px 0; }
 .u[data-st="done"] .dot { background: var(--s-done); }
 
 /* 再生バー */
-.player { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface); border-top: 1px solid var(--border); padding: 6px 12px calc(env(safe-area-inset-bottom) + 8px); }
+.player { flex: none; position: relative; z-index: 20; background: var(--surface); border-top: 1px solid var(--border); padding: 6px 12px calc(env(safe-area-inset-bottom) + 8px); }
 .seek { max-width: 760px; margin: 0 auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .seek input { flex: 1; accent-color: var(--accent); }
 .controls { max-width: 760px; margin: 4px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -181,7 +184,7 @@ p { margin: 6px 0; }
 .issue .head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
 .issue .txt { margin: 6px 0; }
 /* カードの見出しと文は、カードの中を下へ読み進めても画面の上に残る */
-.issue .pin { position: sticky; top: var(--topbar-h, 0px); z-index: 5; background: var(--surface); margin: -12px -12px 0; padding: 12px 12px 4px; border-radius: 12px 12px 0 0; box-shadow: 0 1px 0 var(--border); }
+.issue .pin { position: sticky; top: 0; z-index: 5; background: var(--surface); margin: -12px -12px 0; padding: 12px 12px 4px; border-radius: 12px 12px 0 0; box-shadow: 0 1px 0 var(--border); }
 .issue .pin .txt { margin-bottom: 2px; }
 .issue mark { background: var(--sel-bg); color: inherit; border-radius: 3px; }
 .issue .what { font-size: 14px; }

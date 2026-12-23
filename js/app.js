@@ -2,6 +2,7 @@ import * as db from './db.js';
 
 // ---------------------------------------------------------------- 小道具
 const $ = id => document.getElementById(id);
+const scroller = $('scroll');     // 送るのはこの枠だけ（ページそのものは動かない）
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60); return `${m}:${String(s).padStart(2, '0')}`; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -612,7 +613,7 @@ function setCur(k) {
 function scrollToCur(force) {
   if ($('v-text').hidden) return;
   if (!force && Date.now() - manualScrollAt < 6000) return;
-  unitEls[curIdx]?.scrollIntoView({ block: 'center', behavior: force ? 'auto' : 'smooth' });
+  unitEls[curIdx]?.scrollIntoView({ block: 'center', behavior: force || document.hidden ? 'auto' : 'smooth' });
 }
 for (const ev of ['touchmove', 'wheel']) window.addEventListener(ev, () => {
   if (!ch || $('v-text').hidden) return;
@@ -786,7 +787,7 @@ $('flag').onclick = () => {
 
 let sheetY = null;     // シートを開いたときの一覧の位置（指摘画面から開いたときだけ）
 function openSheet(base) {
-  if ($('sheet').hidden) sheetY = $('v-issues').hidden ? null : window.scrollY;
+  if ($('sheet').hidden) sheetY = $('v-issues').hidden ? null : scroller.scrollTop;
   draft = Object.assign({ id: null, kind: '', span: null, reading: '', heard: '', pattern: '', heardPattern: '', gap: '', note: '', allSame: false, baseAlt: '', baseIssue: '', baseLabel: '' }, structuredClone(base));
   if (draft.baseAlt && draft.baseUnit == null) draft.baseUnit = draft.unit;   // 土台の音はこの文のもの（‹ › で文を移ったら土台は使わない）
   anchor = -1;
@@ -806,7 +807,7 @@ function closeSheet() {
   document.activeElement?.blur?.();
   $('sheet').hidden = true; $('sheet-bg').hidden = true; draft = null; audio.pause(); stopSeg();
   // 入力でキーボードが出ると、iPhone は後ろの一覧を送ってしまうことがある。開いたときの位置に戻す
-  if (sheetY != null && !$('v-issues').hidden) window.scrollTo(0, sheetY);
+  if (sheetY != null && !$('v-issues').hidden) scroller.scrollTo(0, sheetY);
   sheetY = null;
 }
 
@@ -948,14 +949,15 @@ $('s-delete').onclick = async () => {
 // 指摘前・対応中・済み・すべて は、それぞれ自分のスクロール位置を覚えておく（講ごと、アプリを開いている間）
 const issueScroll = {};
 const scrollKey = f => (ch?.id || '') + '|' + f;
-function saveIssueScroll() { issueScroll[scrollKey(filter)] = window.scrollY; }
+function saveIssueScroll() { issueScroll[scrollKey(filter)] = scroller.scrollTop; }
 // 指摘前だけは覚えた位置に戻さない: 指摘するとカードが消えて一覧が縮むので、覚えた位置は次のカードの途中や
 // もっと下になる。指摘前に戻ったら（帯の切り替え・「指摘」タブ・指摘の保存のあと）いつも先頭のカードから（2026-12-17）
-function restoreIssueScroll() { if (filter === 'marked') toFirstMarked(); else window.scrollTo(0, issueScroll[scrollKey(filter)] || 0); }
-const topbarH = () => document.querySelector('.topbar')?.offsetHeight || 0;
+function restoreIssueScroll() { if (filter === 'marked') toFirstMarked(); else scroller.scrollTo(0, issueScroll[scrollKey(filter)] || 0); }
+// el の頭を枠の上端（見出しのすぐ下）に合わせるときの送り位置
+const scrollTopOf = el => Math.max(0, el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 8);
 function toFirstMarked() {
   const el = $('issues').querySelector(':scope > .mcard');
-  window.scrollTo(0, el ? Math.max(0, el.getBoundingClientRect().top + window.scrollY - topbarH() - 8) : 0);
+  scroller.scrollTo(0, el ? scrollTopOf(el) : 0);
 }
 document.querySelectorAll('#filter button').forEach(b => b.onclick = () => {
   if (b.dataset.f === filter) return;
@@ -1251,8 +1253,7 @@ function toNextIfGone(id, after) {
   if ($('v-issues').hidden || box.querySelector(`:scope > .issue[data-id="${id}"]`)) return;
   const el = after.map(x => box.querySelector(`:scope > .issue[data-id="${x}"]`)).find(Boolean);
   if (!el) return;
-  const top = el.getBoundingClientRect().top + window.scrollY - topbarH() - 8;
-  window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  scroller.scrollTo({ top: scrollTopOf(el), behavior: 'smooth' });
 }
 async function onIssueClick(e, i) {
   const aid = e.target.closest('[data-alt]')?.dataset.alt;
@@ -1525,9 +1526,14 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
   if (h && await db.get('chapters', h)) openChapter(h); else renderHome();
 })();
 
-// 指摘カードの文を、カードを下へスクロールしても上に残す（2026-12-02）。上の帯の高さを CSS に渡す。
+// ページそのものは動かさない作り（送るのは #scroll の中だけ）。それでも iPhone は、キーボードを出すときに
+// ページごと上へずらし、閉じても戻さないことがある。入力が終わったとき・裏から戻ったときに元の位置へ戻す（2026-12-23）
 {
-  const tb = document.querySelector('.topbar');
-  const setH = () => document.documentElement.style.setProperty('--topbar-h', tb.offsetHeight + 'px');
-  new ResizeObserver(setH).observe(tb); setH();
+  const typing = () => document.activeElement?.matches?.('textarea, input:not([type=range]):not([type=checkbox]):not([type=file])');
+  const settle = () => { if (!document.hidden && !typing() && (window.visualViewport?.scale ?? 1) < 1.01) window.scrollTo(0, 0); };
+  const later = () => { settle(); setTimeout(settle, 100); setTimeout(settle, 400); };   // キーボードが閉じ終わるまで少しかかる
+  document.addEventListener('focusout', () => setTimeout(later));
+  window.visualViewport?.addEventListener('resize', settle);
+  window.addEventListener('pageshow', later);
+  document.addEventListener('visibilitychange', later);
 }
