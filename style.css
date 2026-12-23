@@ -26,7 +26,9 @@
   --viz-done: #199e70; --viz-open: #d95926;
   --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263;
 }
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* touch-action: ダブルタップの拡大だけを止める（送る・2本指の拡大はそのまま）。
+   送る枠（.scroll・.sheet-body）の中へは親の指定が届かないので、html だけでなくすべての要素に付ける */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 /* ページそのものは送らず、見出し（.topbar）と再生バー（.player）の間の枠（.scroll）だけを送る。
    ページを送る作りで見出しと再生バーを sticky・fixed で留めると、iPhone で留めた所が付いてこず、
    再生バーが本文の途中に浮くことがあった（2026-12-23） */
