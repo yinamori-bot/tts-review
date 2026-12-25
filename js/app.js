@@ -737,6 +737,8 @@ function watch(el, heal) {
   watching.set(el, id);
 }
 function halt(el) { clearInterval(watching.get(el)); if (el === audio) wantMain = 0; else wantAlt = 0; el.pause(); }
+// 読めないと分かったときだけ止める。始まりが遅いだけなら（音の装置が起きるのを待っているなど）、知らせて待つ
+const failed = (el, msg) => el.error ? giveUp(el, msg) : toast(msg, 6000);
 function giveUp(el, msg) { halt(el); if (el === audio) stopSeg(); offBtns(); toast(msg, 6000); }
 
 function askMain() {          // 押して鳴らす。押すたびに、前の失敗は忘れて試し直す
@@ -767,7 +769,7 @@ function healMain(src = audio.src) {
   if (!ch || !src || src !== audio.src || src === mainBad) return;   // もう出し直した・同じ失敗
   mainBad = src;
   if (Date.now() - mainHealAt < 5000) {          // 出し直しても読めない
-    if (justAsked(wantMain)) giveUp(audio, NOAUDIO);
+    if (justAsked(wantMain)) failed(audio, NOAUDIO);
     return;
   }
   mainHealAt = Date.now();
@@ -785,7 +787,7 @@ async function healAlt(src = altAudio.src) {
   if (!cur || !src || src !== altAudio.src || src === altBad) return;
   altBad = src;
   if (Date.now() - altHealAt < 5000) {
-    if (justAsked(wantAlt)) giveUp(altAudio, '案の' + NOAUDIO);
+    if (justAsked(wantAlt)) failed(altAudio, '案の' + NOAUDIO);
     return;
   }
   altHealAt = Date.now();
