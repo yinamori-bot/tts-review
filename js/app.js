@@ -821,7 +821,7 @@ $('flag').onclick = () => {
 let sheetY = null;     // シートを開いたときの一覧の位置（指摘画面から開いたときだけ）
 function openSheet(base) {
   if ($('sheet').hidden) sheetY = $('v-issues').hidden ? null : scroller.scrollTop;
-  draft = Object.assign({ id: null, kind: '', span: null, reading: '', heard: '', pattern: '', heardPattern: '', gap: '', note: '', allSame: false, baseAlt: '', baseIssue: '', baseLabel: '' }, structuredClone(base));
+  draft = Object.assign({ id: null, kind: '', span: null, reading: '', heard: '', pattern: '', heardPattern: '', gap: '', gapAt: [], note: '', allSame: false, baseAlt: '', baseIssue: '', baseLabel: '' }, structuredClone(base));
   if (draft.baseAlt && draft.baseUnit == null) draft.baseUnit = draft.unit;   // 土台の音はこの文のもの（‹ › で文を移ったら土台は使わない）
   anchor = -1;
   $('s-title').textContent = draft.id ? '指摘を直す' : '指摘';
@@ -887,10 +887,10 @@ $('s-chars').addEventListener('click', e => {
     const a = Math.min(anchor, k), b = Math.max(anchor, k);
     draft.span = { s: a, e: b, text: chars.slice(a, b + 1).join('') }; anchor = -1;
   }
-  renderSheetUnit();
+  renderSheetUnit(); renderGap();
 });
-$('s-prev').onclick = () => { draft.unit--; draft.span = null; anchor = -1; renderSheetUnit(); };
-$('s-next').onclick = () => { draft.unit++; draft.span = null; anchor = -1; renderSheetUnit(); };
+$('s-prev').onclick = () => { draft.unit--; draft.span = null; draft.gapAt = []; anchor = -1; renderSheetUnit(); renderGap(); };
+$('s-next').onclick = () => { draft.unit++; draft.span = null; draft.gapAt = []; anchor = -1; renderSheetUnit(); renderGap(); };
 $('s-hear').onclick = () => onBase() ? playBase($('s-hear')) : playUnit(draft.unit);
 const onBase = () => !!(draft?.baseAlt && draft.unit === draft.baseUnit);
 const onOrig = () => !!(draft?.origOf && draft.unit === draft.origUnit);     // 一括の確認の元の音から開いた（‹ › で移ったら外す）
@@ -900,8 +900,35 @@ $('s-base-play').onclick = () => playBase($('s-base-play'));
 function renderKind() {
   document.querySelectorAll('#s-kinds button').forEach(b => b.classList.toggle('on', b.dataset.k === draft.kind));
   for (const k of ['読み', '抑揚', '間']) $('k-' + k).hidden = draft.kind !== k;
-  document.querySelectorAll('#s-gap button').forEach(b => b.classList.toggle('on', b.dataset.g === draft.gap));
+  renderGap();
 }
+// 間の指摘は「どうするか」（gap）と「どこの間か」（gapAt）。2026-12-26 に、それまでの 長すぎる・短すぎる・間がほしい・切らないで から
+// 組み直した: 39件のうち、間は選んだ範囲の後ろではなく中にあることがほとんどで、場所と長さは毎回メモに書かれていた。
+// gapAt は文の字の番号（span と同じ数え方）で、その字のあとの間。語の途中の切れは、字の中（今日＝こんに｜ち）のこともあるので場所を聞かない
+const GAPS = ['少しあける', 'しっかりあける', '短くする', 'なくす', '語の途中で切らない'];
+const NO_PLACE = '語の途中で切らない';
+const placesOf = i => i.kind === '間' && i.span && i.gap !== NO_PLACE ? (i.gapAt || []).filter(k => k >= i.span.s && k <= i.span.e).sort((a, b) => a - b) : [];
+// 選んだ語に、間の場所の ｜ を入れた字（例: 猫が｜一匹）
+function gapText(i) { const at = placesOf(i); return [...(i.span?.text || '')].map((c, n) => c + (at.includes(i.span.s + n) ? '｜' : '')).join(''); }
+function renderGap() {
+  document.querySelectorAll('#s-gap button').forEach(b => b.classList.toggle('on', b.dataset.g === draft.gap));
+  const box = $('s-gapat-box'); if (!box) return;     // 古い index.html が残っている間（更新の途中）は描かない
+  const old = draft.gap && !GAPS.includes(draft.gap);
+  $('s-gap-old').hidden = !old;
+  $('s-gap-old').textContent = old ? `前の版で「${draft.gap}」を選んだ指摘です。選び直さなければ、そのまま残ります。` : '';
+  box.hidden = draft.gap === NO_PLACE;
+  $('s-gapat-hint').innerHTML = draft.span
+    ? '<b>どこの間か</b>：間の<b>すぐ前の字</b>をタップ（もう一度で外す。2か所以上も可）'
+    : '<b>どこの間か</b>：先に上の文で、間の<b>前の語から後ろの語まで</b>を選んでください';
+  const at = placesOf(draft);
+  $('s-gapat').innerHTML = draft.span ? [...draft.span.text].map((c, n) => `<span data-p="${draft.span.s + n}" class="${at.includes(draft.span.s + n) ? 'cut' : ''}">${esc(c)}</span>`).join('') : '';
+}
+$('s-gapat')?.addEventListener('click', e => {
+  const sp = e.target.closest('span[data-p]'); if (!sp) return;
+  const k = +sp.dataset.p, at = draft.gapAt || [];
+  draft.gapAt = at.includes(k) ? at.filter(x => x !== k) : [...at, k];
+  renderGap();
+});
 document.querySelectorAll('#s-kinds button').forEach(b => b.onclick = () => { draft.kind = draft.kind === b.dataset.k ? '' : b.dataset.k; renderKind(); });
 document.querySelectorAll('#s-gap button').forEach(b => b.onclick = () => { draft.gap = draft.gap === b.dataset.g ? '' : b.dataset.g; renderKind(); });
 function renderPat() { $('s-pat').textContent = draft.pattern ? draft.pattern.replace(/\./g, '＊').split('').join(' ') + `（${draft.pattern.length}字）` : '（未入力）'; }
@@ -929,6 +956,11 @@ async function saveDraft(more) {
   draft.allSame = $('s-allsame').checked;
   if (draft.allSame && !draft.span) { toast('「同じ語もまとめて」には、語の最初と最後の字を選んでください'); return; }
   if (!draft.kind) { toast('種類（読み・抑揚・間…）を選んでください'); return; }
+  // メモに書いてあれば、それで伝わるので止めない
+  if (draft.kind === '間' && !draft.note) {
+    if (!draft.gap) { toast('間をどうするか（少しあける・短くする…）を選んでください'); return; }
+    if (draft.gap.endsWith('あける') && !placesOf(draft).length) { toast('どこをあけるか、間のすぐ前の字をタップしてください'); return; }
+  }
   saving = true;
   try {
   const u = ch.units[draft.unit];
@@ -941,7 +973,7 @@ async function saveDraft(more) {
     unit: draft.unit, unitText: u.display, unitRead: u.read, unitKey: u.key, t0: u.t0,
     at: draft.at, kind: draft.kind, span: draft.span, reading: draft.reading, heard: draft.heard,
     pattern: draft.kind === '抑揚' ? draft.pattern : '', heardPattern: draft.kind === '抑揚' ? draft.heardPattern : '',
-    gap: draft.kind === '間' ? draft.gap : '', note: draft.note, allSame: !!draft.allSame, updated: now, unsent: true,
+    gap: draft.kind === '間' ? draft.gap : '', gapAt: placesOf(draft), note: draft.note, allSame: !!draft.allSame, updated: now, unsent: true,
     ...base,
   });
   if (!old) i.audioId = ch.audioId;
@@ -1006,7 +1038,7 @@ function describe(i) {
   const out = [];
   if (i.kind === '読み') out.push(`読み${w}${i.reading ? ' → <b>' + esc(i.reading) + '</b>' : ''}${i.heard ? `（聞こえ: ${esc(i.heard)}）` : ''}`);
   else if (i.kind === '抑揚') out.push(`抑揚${w}${i.pattern ? ' → <b>' + esc(i.pattern.replace(/\./g, '＊')) + '</b>' : ''}${i.heardPattern ? `（聞こえ: ${esc(i.heardPattern)}）` : ''}`);
-  else if (i.kind === '間') out.push(`間${w}${i.gap ? '：<b>' + esc(i.gap) + '</b>' : ''}`);
+  else if (i.kind === '間') out.push(`間${i.span ? `「${esc(gapText(i))}」` : ''}${i.gap ? '：<b>' + esc(i.gap) + '</b>' : ''}`);
   else out.push(`${esc(i.kind === '語尾' ? '語尾の切れ' : i.kind === '崩れ' ? '音の崩れ' : i.kind)}${w}`);
   if (i.baseAlt) out.push(`<span class="muted small">土台: ${esc(i.baseLabel || i.baseAlt)}</span>`);
   if (i.allSame) out.push('<span class="tag">この文以降の同じ語もまとめて</span>');
@@ -1506,6 +1538,7 @@ $('send').onclick = async () => {
       unit: i.unit, unitKey: i.unitKey, unitText: i.unitText, unitRead: i.unitRead, audioId: i.audioId,
       t0: ch.units[i.unit]?.t0 ?? i.t0, at: i.at, kind: i.kind, span: i.span,
       reading: i.reading, heard: i.heard, pattern: i.pattern, heardPattern: i.heardPattern, gap: i.gap,
+      ...(placesOf(i).length ? { gapAt: placesOf(i), gapText: gapText(i) } : {}),
       note: i.note, allSame: !!i.allSame, created: i.created, updated: i.updated,
       ...(i.baseAlt ? { baseAlt: i.baseAlt, baseIssue: i.baseIssue } : {}),
       verdicts: [...new Set([...Object.keys(i.verdicts || {}), ...Object.keys(i.spots || {})])]

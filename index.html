@@ -160,13 +160,19 @@
       <div class="actions"><button id="hp-u">高 U</button><button id="hp-d">低 D</button><button id="hp-bs">⌫</button><button id="hp-clr">消す</button></div>
     </div>
     <div id="k-間" class="kfield" hidden>
-      <div class="kinds" id="s-gap">
-        <button data-g="長すぎる">間が長すぎる</button>
-        <button data-g="短すぎる">間が短すぎる</button>
-        <button data-g="間がほしい">ここで間がほしい</button>
-        <button data-g="切らないで">ここで切らないで</button>
+      <div class="gaps" id="s-gap">
+        <span class="muted small">あける</span>
+        <div><button data-g="少しあける">少し<small>0.1〜0.2秒</small></button><button data-g="しっかりあける">しっかり<small>0.5秒</small></button></div>
+        <span class="muted small">つめる</span>
+        <div><button data-g="短くする">短くする</button><button data-g="なくす">なくす</button></div>
+        <span class="muted small">語の途中</span>
+        <div><button data-g="語の途中で切らない">切らない</button></div>
       </div>
-      <p class="muted small">選んだ語の<b>後ろ</b>の間として伝えます（語を選ばなければ文の後ろ）。</p>
+      <p class="muted small" id="s-gap-old" hidden></p>
+      <div id="s-gapat-box">
+        <p class="muted small" id="s-gapat-hint"></p>
+        <div id="s-gapat" class="chars places"></div>
+      </div>
     </div>
     <label class="check allsame"><input id="s-allsame" type="checkbox"> この文以降の同じ語もまとめて直す</label>
     <p class="muted small" id="s-allsame-hint">この文で直し方を決めたら、この文より後ろの同じ語にも同じ直し方を当てて（前の文には当てません）、まとめて聞き比べられる形で返します（直しを採用済みの文には当てません）。</p>

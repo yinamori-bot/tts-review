@@ -171,6 +171,15 @@ p { margin: 6px 0; }
 .kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
 .kinds button { border-radius: 999px; padding: 8px 14px; }
 .kinds button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+/* 間: 左に「あける・つめる・語の中」、右に選択肢。その下で、間の場所（｜）を字のあとに入れる */
+.gaps { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; margin: 6px 0; }
+.gaps > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.gaps button { border-radius: 999px; padding: 8px 14px; }
+.gaps button small { margin-left: 6px; opacity: .75; }
+.gaps button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.places span { display: inline-block; min-width: 30px; text-align: center; position: relative; }
+.places span.cut { margin-right: 14px; }
+.places span.cut::after { content: ""; position: absolute; right: -9px; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: var(--accent); }
 .kfield { background: var(--soft); border-radius: 12px; padding: 8px 12px; margin-top: 8px; }
 .pat { margin: 6px 0; }
 .pat-show { font-family: ui-monospace, Menlo, monospace; font-size: 22px; letter-spacing: .25em; }
