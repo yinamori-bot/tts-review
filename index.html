@@ -140,6 +140,7 @@
     <div class="kinds" id="s-kinds">
       <button data-k="読み">読み</button>
       <button data-k="抑揚">抑揚</button>
+      <button data-k="高さ">音の高さ</button>
       <button data-k="間">間</button>
       <button data-k="語尾">語尾の切れ</button>
       <button data-k="崩れ">音の崩れ</button>
@@ -158,6 +159,14 @@
       <p class="muted small" style="margin-top:12px"><b>いまの音の聞こえ方</b>（分かれば）：上と同じく1字ごとに。</p>
       <div class="pat"><span id="s-hpat" class="pat-show">（未入力）</span></div>
       <div class="actions"><button id="hp-u">高 U</button><button id="hp-d">低 D</button><button id="hp-bs">⌫</button><button id="hp-clr">消す</button></div>
+    </div>
+    <div id="k-高さ" class="kfield" hidden>
+      <div class="levels" id="s-level">
+        <button data-l="下げる">高すぎる<small>下げる</small></button>
+        <button data-l="上げる">低すぎる<small>上げる</small></button>
+      </div>
+      <p class="muted small" id="s-level-hint"></p>
+      <button id="s-level-all" class="small-btn" hidden>範囲を外して、文全体にする</button>
     </div>
     <div id="k-間" class="kfield" hidden>
       <div class="gaps" id="s-gap">

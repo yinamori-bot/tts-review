@@ -181,7 +181,11 @@ details.skipped-box summary { cursor: pointer; padding: 8px 0; }
 .gaps > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .gaps button { border-radius: 999px; padding: 8px 14px; }
 .gaps button small { margin-left: 6px; opacity: .75; }
-.gaps button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.gaps button.on, .levels button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+/* 音の高さ: 高すぎる（下げる）・低すぎる（上げる） */
+.levels { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.levels button { flex: 1 1 130px; border-radius: 999px; padding: 10px 14px; }
+.levels button small { margin-left: 6px; opacity: .75; }
 .places span { display: inline-block; min-width: 30px; text-align: center; position: relative; }
 .places span.cut { margin-right: 14px; }
 .places span.cut::after { content: ""; position: absolute; right: -9px; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: var(--accent); }

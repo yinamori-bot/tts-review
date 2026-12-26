@@ -849,7 +849,7 @@ $('flag').onclick = () => {
 let sheetY = null;     // シートを開いたときの一覧の位置（指摘画面から開いたときだけ）
 function openSheet(base) {
   if ($('sheet').hidden) sheetY = $('v-issues').hidden ? null : scroller.scrollTop;
-  draft = Object.assign({ id: null, kind: '', span: null, reading: '', heard: '', pattern: '', heardPattern: '', gap: '', gapAt: [], note: '', allSame: false, baseAlt: '', baseIssue: '', baseLabel: '' }, structuredClone(base));
+  draft = Object.assign({ id: null, kind: '', span: null, reading: '', heard: '', pattern: '', heardPattern: '', gap: '', gapAt: [], level: '', note: '', allSame: false, baseAlt: '', baseIssue: '', baseLabel: '' }, structuredClone(base));
   if (draft.baseAlt && draft.baseUnit == null) draft.baseUnit = draft.unit;   // 土台の音はこの文のもの（‹ › で文を移ったら土台は使わない）
   anchor = -1;
   $('s-title').textContent = draft.id ? '指摘を直す' : '指摘';
@@ -927,7 +927,7 @@ $('s-base-play').onclick = () => playBase($('s-base-play'));
 
 function renderKind() {
   document.querySelectorAll('#s-kinds button').forEach(b => b.classList.toggle('on', b.dataset.k === draft.kind));
-  for (const k of ['読み', '抑揚', '間']) $('k-' + k).hidden = draft.kind !== k;
+  for (const k of ['読み', '抑揚', '高さ', '間']) { const box = $('k-' + k); if (box) box.hidden = draft.kind !== k; }
   renderGap();
 }
 // 「この文以降の同じ語もまとめて直す」の説明。抑揚は型を入れてもらえば、Mac がこの文と後ろの同じ語を一度に直して返す（2026-12-27）。
@@ -940,6 +940,7 @@ function wordCore(t) {
   return [...c].length > 1 && /[一-龥々ァ-ヶー]$/.test(c) && !/^[何誰]/.test(c) ? c : t;
 }
 function renderSame() {
+  renderLevel();
   const el = $('s-allsame-hint'); if (!el || !draft) return;
   const on = $('s-allsame').checked, yo = draft.kind === '抑揚';
   let t = yo ? '上の「正しい型」のとおりに、この文と、この文より後ろの同じ語をまとめて直して返します（助詞が違っても同じ語とみます。前の文には当てません）。Mac が音の高さを測り、型から外れている文だけを作り直します。'
@@ -953,6 +954,19 @@ function renderSame() {
   el.innerHTML = t;
 }
 $('s-allsame').addEventListener('change', renderSame);
+
+// 音の高さ（2026-12-27）: 語の中の高低の並び（抑揚）は合っていて、全体が高すぎる・低すぎるとき。範囲を選べばそこだけ、選ばなければ文全体
+function renderLevel() {
+  const el = $('s-level-hint'); if (!el || !draft) return;
+  document.querySelectorAll('#s-level button').forEach(b => b.classList.toggle('on', b.dataset.l === draft.level));
+  const does = draft.level || '下げる・上げる';
+  el.innerHTML = (draft.span ? `<b>「${esc(draft.span.text)}」だけ</b>を${does}指摘です。${anchor >= 0 ? '続けて、最後の字をタップしてください（1字だけなら、このままで）。' : ''}`
+    : `<b>この文全体</b>を${does}指摘です。一部だけなら、上の文でその最初の字と最後の字をタップしてください。`)
+    + '<br>語の中の高い・低いの並びが違うときは「抑揚」で。どのくらいかを伝えたいときは、メモに（少し・かなり など）。';
+  $('s-level-all').hidden = !draft.span;
+}
+$('s-level-all')?.addEventListener('click', () => { draft.span = null; draft.gapAt = []; anchor = -1; renderSheetUnit(); renderGap(); renderSame(); });
+document.querySelectorAll('#s-level button').forEach(b => b.onclick = () => { draft.level = draft.level === b.dataset.l ? '' : b.dataset.l; renderLevel(); });
 
 // 間の指摘は「どうするか」（gap）と「どこの間か」（gapAt）。2026-12-26 に、それまでの 長すぎる・短すぎる・間がほしい・切らないで から
 // 組み直した: 39件のうち、間は選んだ範囲の後ろではなく中にあることがほとんどで、場所と長さは毎回メモに書かれていた。
@@ -1009,6 +1023,7 @@ async function saveDraft(more) {
   if (draft.allSame && !draft.span) { toast('「同じ語もまとめて」には、語の最初と最後の字を選んでください'); return; }
   if (!draft.kind) { toast('種類（読み・抑揚・間…）を選んでください'); return; }
   if (draft.allSame && draft.kind === '抑揚' && !draft.pattern) { toast('同じ語をまとめて直すには、「正しい型」（高 U・低 D）を入れてください', 3500); return; }
+  if (draft.kind === '高さ' && !draft.level) { toast('「高すぎる」か「低すぎる」を選んでください'); return; }
   // メモに書いてあれば、それで伝わるので止めない
   if (draft.kind === '間' && !draft.note) {
     if (!draft.gap) { toast('間をどうするか（少しあける・短くする…）を選んでください'); return; }
@@ -1026,7 +1041,7 @@ async function saveDraft(more) {
     unit: draft.unit, unitText: u.display, unitRead: u.read, unitKey: u.key, t0: u.t0,
     at: draft.at, kind: draft.kind, span: draft.span, reading: draft.reading, heard: draft.heard,
     pattern: draft.kind === '抑揚' ? draft.pattern : '', heardPattern: draft.kind === '抑揚' ? draft.heardPattern : '',
-    gap: draft.kind === '間' ? draft.gap : '', gapAt: placesOf(draft), note: draft.note, allSame: !!draft.allSame, updated: now, unsent: true,
+    gap: draft.kind === '間' ? draft.gap : '', gapAt: placesOf(draft), level: draft.kind === '高さ' ? draft.level : '', note: draft.note, allSame: !!draft.allSame, updated: now, unsent: true,
     ...base,
   });
   if (!old) i.audioId = ch.audioId;
@@ -1092,6 +1107,7 @@ function describe(i) {
   if (i.kind === '読み') out.push(`読み${w}${i.reading ? ' → <b>' + esc(i.reading) + '</b>' : ''}${i.heard ? `（聞こえ: ${esc(i.heard)}）` : ''}`);
   else if (i.kind === '抑揚') out.push(`抑揚${w}${i.pattern ? ' → <b>' + esc(i.pattern.replace(/\./g, '＊')) + '</b>' : ''}${i.heardPattern ? `（聞こえ: ${esc(i.heardPattern)}）` : ''}`);
   else if (i.kind === '間') out.push(`間${i.span ? `「${esc(gapText(i))}」` : ''}${i.gap ? '：<b>' + esc(i.gap) + '</b>' : ''}`);
+  else if (i.kind === '高さ') out.push(`音の高さ${w || '（文全体）'}${i.level ? `：${i.level === '下げる' ? '高すぎる' : '低すぎる'} → <b>${esc(i.level)}</b>` : ''}`);
   else out.push(`${esc(i.kind === '語尾' ? '語尾の切れ' : i.kind === '崩れ' ? '音の崩れ' : i.kind)}${w}`);
   if (i.baseAlt) out.push(`<span class="muted small">土台: ${esc(i.baseLabel || i.baseAlt)}</span>`);
   if (i.allSame) out.push('<span class="tag">この文以降の同じ語もまとめて</span>');
@@ -1176,7 +1192,7 @@ const KIND_SHORT = { 語尾: '語尾の切れ', 崩れ: '音の崩れ' };
 function spotLabel(x) {
   const t = x.text || x.g.span?.text;
   const kind = KIND_SHORT[x.g.kind] || x.g.kind;
-  if (!t) return esc(kind);
+  if (!t) return x.g.kind === '高さ' ? '文全体の高さ' : esc(kind);
   return `「${esc(t)}」${x.g.kind !== '抑揚' ? `<small>${esc(kind)}</small>` : ''}${x.foreign ? '<small>一括</small>' : ''}`;
 }
 // 案 a の、箇所ごとの評価。i.spots[案のid][指摘のid] = 'good'|'ok'|'close'|'reject'（古い同じ所の指摘に付けた評価も読む）
@@ -1604,6 +1620,7 @@ $('send').onclick = async () => {
       t0: ch.units[i.unit]?.t0 ?? i.t0, at: i.at, kind: i.kind, span: i.span,
       reading: i.reading, heard: i.heard, pattern: i.pattern, heardPattern: i.heardPattern, gap: i.gap,
       ...(placesOf(i).length ? { gapAt: placesOf(i), gapText: gapText(i) } : {}),
+      ...(i.level ? { level: i.level } : {}),
       note: i.note, allSame: !!i.allSame, created: i.created, updated: i.updated,
       ...(i.baseAlt ? { baseAlt: i.baseAlt, baseIssue: i.baseIssue } : {}),
       verdicts: [...new Set([...Object.keys(i.verdicts || {}), ...Object.keys(i.spots || {})])]
