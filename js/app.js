@@ -457,7 +457,7 @@ async function importReply(d) {
       const blob = await (await fetch(`data:${a.mime || 'audio/mp4'};base64,${a.data}`)).blob();
       const rec = { id: a.id, issue: i.id, label: a.label || '代案', note: a.note || '', dur: a.dur || 0, blob, created: d.created };
       // 一括の確認: 同じ語を直した、別の文の音（unit がその文）
-      if (it.status === 'batch' && a.unit != null) Object.assign(rec, { batch: true, unit: a.unit, unitText: a.unitText || '' });
+      if (it.status === 'batch' && a.unit != null) Object.assign(rec, { batch: true, unit: a.unit, unitText: a.unitText || '', ...(a.spots?.length ? { spots: a.spots } : {}) });
       await db.put('alts', rec);
       na++;
     }
@@ -860,7 +860,7 @@ function openSheet(base) {
   $('s-at').textContent = draft.at != null ? `再生位置 ${fmt(draft.at)}` : '';
   $('s-base-lbl').textContent = draft.baseAlt ? `土台: ${draft.baseLabel}。この案の音を聞いて、おかしい所を指摘してください。${draft.id ? '' : '保存すると、この案を採用にします（戻って「この案にする」を押さなくてよい）。'}直した所はそのまま残すよう作ります`
     : draft.origOf ? `元の音（いまの講の音）で指摘します。${draft.id ? '' : '保存すると、一括の確認のこの文は「元のまま」を採用にします。'}` : '';
-  renderSheetUnit(); renderKind(); renderPat(); renderHPat();
+  renderSheetUnit(); renderKind(); renderPat(); renderHPat(); renderSame();
   $('sheet').hidden = false; $('sheet-bg').hidden = false;
   $('sheet').querySelector('.sheet-body').scrollTop = 0;
 }
@@ -915,10 +915,10 @@ $('s-chars').addEventListener('click', e => {
     const a = Math.min(anchor, k), b = Math.max(anchor, k);
     draft.span = { s: a, e: b, text: chars.slice(a, b + 1).join('') }; anchor = -1;
   }
-  renderSheetUnit(); renderGap();
+  renderSheetUnit(); renderGap(); renderSame();
 });
-$('s-prev').onclick = () => { draft.unit--; draft.span = null; draft.gapAt = []; anchor = -1; renderSheetUnit(); renderGap(); };
-$('s-next').onclick = () => { draft.unit++; draft.span = null; draft.gapAt = []; anchor = -1; renderSheetUnit(); renderGap(); };
+$('s-prev').onclick = () => { draft.unit--; draft.span = null; draft.gapAt = []; anchor = -1; renderSheetUnit(); renderGap(); renderSame(); };
+$('s-next').onclick = () => { draft.unit++; draft.span = null; draft.gapAt = []; anchor = -1; renderSheetUnit(); renderGap(); renderSame(); };
 $('s-hear').onclick = () => onBase() ? playBase($('s-hear')) : playUnit(draft.unit);
 const onBase = () => !!(draft?.baseAlt && draft.unit === draft.baseUnit);
 const onOrig = () => !!(draft?.origOf && draft.unit === draft.origUnit);     // 一括の確認の元の音から開いた（‹ › で移ったら外す）
@@ -930,6 +930,30 @@ function renderKind() {
   for (const k of ['読み', '抑揚', '間']) $('k-' + k).hidden = draft.kind !== k;
   renderGap();
 }
+// 「この文以降の同じ語もまとめて直す」の説明。抑揚は型を入れてもらえば、Mac がこの文と後ろの同じ語を一度に直して返す（2026-12-27）。
+// 前は、この文の案を選んでもらってから後ろに当てていて、反映まで半日かかっていた
+const TAIL = /(?:では|には|とは|から|まで|より|として|です|な|に|の|は|が|を|も|と|へ|で|や)$/;
+// 語そのもの: 漢字・片仮名で終わる語は、うしろの助詞を外す（Mac の sameword.py と同じ考え。ここでは数の目安に使うだけ）
+function wordCore(t) {
+  t = t.replace(/^[、。「」『』（）\s]+|[、。「」『』（）\s]+$/g, '');
+  const c = t.replace(TAIL, '');
+  return [...c].length > 1 && /[一-龥々ァ-ヶー]$/.test(c) && !/^[何誰]/.test(c) ? c : t;
+}
+function renderSame() {
+  const el = $('s-allsame-hint'); if (!el || !draft) return;
+  const on = $('s-allsame').checked, yo = draft.kind === '抑揚';
+  let t = yo ? '上の「正しい型」のとおりに、この文と、この文より後ろの同じ語をまとめて直して返します（助詞が違っても同じ語とみます。前の文には当てません）。Mac が音の高さを測り、型から外れている文だけを作り直します。'
+    : 'この文で直し方を決めたら、この文より後ろの同じ語にも同じ直し方を当てて（前の文には当てません）、まとめて聞き比べられる形で返します（直しを採用済みの文には当てません）。';
+  if (draft.span && anchor < 0) {
+    const w = yo ? wordCore(draft.span.text) : draft.span.text;
+    const n = ch.units.filter((u, k) => k > draft.unit && u.display.includes(w)).length;
+    t = `<b>「${esc(w)}」は、この文より後ろ${n ? `の ${n} 文にあります` : 'にはありません'}。</b>` + t;
+  }
+  if (on && yo && !draft.pattern) t += '<br><b class="need">「正しい型」を入れてください（上の 高 U・低 D）。</b>';
+  el.innerHTML = t;
+}
+$('s-allsame').addEventListener('change', renderSame);
+
 // 間の指摘は「どうするか」（gap）と「どこの間か」（gapAt）。2026-12-26 に、それまでの 長すぎる・短すぎる・間がほしい・切らないで から
 // 組み直した: 39件のうち、間は選んだ範囲の後ろではなく中にあることがほとんどで、場所と長さは毎回メモに書かれていた。
 // gapAt は文の字の番号（span と同じ数え方）で、その字のあとの間。語の途中の切れは、字の中（今日＝こんに｜ち）のこともあるので場所を聞かない
@@ -957,9 +981,9 @@ $('s-gapat')?.addEventListener('click', e => {
   draft.gapAt = at.includes(k) ? at.filter(x => x !== k) : [...at, k];
   renderGap();
 });
-document.querySelectorAll('#s-kinds button').forEach(b => b.onclick = () => { draft.kind = draft.kind === b.dataset.k ? '' : b.dataset.k; renderKind(); });
+document.querySelectorAll('#s-kinds button').forEach(b => b.onclick = () => { draft.kind = draft.kind === b.dataset.k ? '' : b.dataset.k; renderKind(); renderSame(); });
 document.querySelectorAll('#s-gap button').forEach(b => b.onclick = () => { draft.gap = draft.gap === b.dataset.g ? '' : b.dataset.g; renderKind(); });
-function renderPat() { $('s-pat').textContent = draft.pattern ? draft.pattern.replace(/\./g, '＊').split('').join(' ') + `（${draft.pattern.length}字）` : '（未入力）'; }
+function renderPat() { $('s-pat').textContent = draft.pattern ? draft.pattern.replace(/\./g, '＊').split('').join(' ') + `（${draft.pattern.length}字）` : '（未入力）'; renderSame(); }
 $('p-u').onclick = () => { draft.pattern += 'U'; renderPat(); };
 $('p-d').onclick = () => { draft.pattern += 'D'; renderPat(); };
 // 高くても低くてもよい字（例: 「方法で」の「ほ」）。Mac には . として渡る（accent.py の「問わない拍」）
@@ -984,6 +1008,7 @@ async function saveDraft(more) {
   draft.allSame = $('s-allsame').checked;
   if (draft.allSame && !draft.span) { toast('「同じ語もまとめて」には、語の最初と最後の字を選んでください'); return; }
   if (!draft.kind) { toast('種類（読み・抑揚・間…）を選んでください'); return; }
+  if (draft.allSame && draft.kind === '抑揚' && !draft.pattern) { toast('同じ語をまとめて直すには、「正しい型」（高 U・低 D）を入れてください', 3500); return; }
   // メモに書いてあれば、それで伝わるので止めない
   if (draft.kind === '間' && !draft.note) {
     if (!draft.gap) { toast('間をどうするか（少しあける・短くする…）を選んでください'); return; }
@@ -1123,7 +1148,16 @@ function sentenceSpots(k, extra = []) {
     if (Object.entries(picksOf(g)).some(([u, c]) => +u === k && c !== 'orig')) far.add(g);
   }
   for (const g of issues) if (g.unit === k && g.baseIssue) { const b = issues.find(x => x.id === g.baseIssue); if (b && b.unit !== k) far.add(b); }
-  for (const lead of far) for (const { g, also } of farWords(lead, text)) {
+  // 一括の案が「この文ではどこを直したか」を持っていれば、その字をそのまま使う（「青空の」の指摘で直した「青空が」など。2026-12-27）
+  // 指摘した文のカード（unit が k）にも、ほかのカードの語を一緒に直した音が来ることがある
+  const known = new Set(), done = new Set();
+  const leads = new Set([...extra.filter(Boolean), ...far, ...issues.filter(g => (picksOf(g)[k] || 'orig') !== 'orig')]);
+  for (const lead of leads) for (const a of alts.get(lead.id) || []) if (a.batch && a.unit === k) for (const x of a.spots || []) {
+    known.add(lead.id);
+    const g = issues.find(z => z.id === x.issue); if (!g || g.unit === k || done.has(g.id)) continue;
+    done.add(g.id); cand.push({ g, s: x.s, e: x.e, foreign: true, text: x.text });
+  }
+  for (const lead of far) if (!known.has(lead.id)) for (const { g, also } of farWords(lead, text)) {
     const t = g.span?.text || '', p = t ? text.indexOf(t) : -1;
     const s = p >= 0 ? [...text.slice(0, p)].length : 1e9;
     cand.push({ g, s, e: p >= 0 ? s + [...t].length - 1 : 1e9, foreign: true, also });
@@ -1140,7 +1174,7 @@ function sentenceSpots(k, extra = []) {
 }
 const KIND_SHORT = { 語尾: '語尾の切れ', 崩れ: '音の崩れ' };
 function spotLabel(x) {
-  const t = x.g.span?.text;
+  const t = x.text || x.g.span?.text;
   const kind = KIND_SHORT[x.g.kind] || x.g.kind;
   if (!t) return esc(kind);
   return `「${esc(t)}」${x.g.kind !== '抑揚' ? `<small>${esc(kind)}</small>` : ''}${x.foreign ? '<small>一括</small>' : ''}`;
@@ -1200,6 +1234,8 @@ function proposalsHtml(i, as) {
 
 // 一括の確認: この文より後ろの同じ語を同じ直し方で直した文を並べる。
 // 各案の評価（◎○△×、Mac への手がかり）と、その文で何を採るか（元のまま／案のどれか）は別に付ける。
+const skOpen = new Map();     // 「触っていない文」を開いたか（評価を押すと一覧を描き直すので、覚えておく）
+$('issues').addEventListener('toggle', e => { const d = e.target; if (d.classList?.contains('skipped-box') && d.isConnected) skOpen.set(d.closest('.issue').dataset.id, d.open); }, true);
 const skippedOf = i => (i.replies || []).flatMap(r => r.skipped || []);
 // 同じ文に案が複数あるとき（作り直しを重ねたときなど）は、文を1回だけ出して案をその下に並べる
 function batchGroups(bat) {
@@ -1248,14 +1284,15 @@ function batchHtml(i, bat) {
       <div class="bpick"><span class="small muted">採用</span>${opts.map(([id, t]) => `<button data-bpick="${id}" data-k="${k}" class="${pk[k] === id ? 'on' + (id === 'orig' ? ' orig' : '') : ''}">${pk[k] === id ? '★ ' : ''}${t}</button>`).join('')}</div>
     </div>`;
   }).join('');
-  const sk = skippedOf(i).map(x => `<li>#${x.unit + 1} ${esc(x.text || ch.units[x.unit]?.display || '')}<span class="muted">（${esc(x.reason || '')}）</span></li>`).join('');
+  const skl = skippedOf(i);
+  const sk = skl.map(x => `<li><button data-act="borig" data-k="${x.unit}" class="small-btn" title="いまの講の音">▶</button> #${x.unit + 1} ${esc(x.text || ch.units[x.unit]?.display || '')}<span class="muted">（${esc(x.reason || '')}）</span></li>`).join('');
   const single = groups.some(([k, as]) => as.length === 1 && !pk[k]);
   return `<div class="props batch">
-    <div class="props-h">一括の確認 ${groups.length} 文（採用を決めた ${rated}/${groups.length}）</div>
-    <p class="muted small">同じ語を同じ直し方で直した文です。「元」と「新」を聞き比べ、それぞれの評価（ボタンの段は文全体、その下は指摘箇所ごと）と、その文で採るもの（元のまま／新）を別々に付けてください。評価は付けなくても構いません。</p>
+    ${groups.length ? `<div class="props-h">一括の確認 ${groups.length} 文（採用を決めた ${rated}/${groups.length}）</div>
+    <p class="muted small">${groups.some(([k]) => k === i.unit) ? '指摘した文と、' : ''}同じ語をまとめて直した文です。「元」と「新」を聞き比べ、それぞれの評価（ボタンの段は文全体、その下は指摘箇所ごと）と、その文で採るもの（元のまま／新）を別々に付けてください。評価は付けなくても構いません。</p>` : '<div class="props-h">同じ語のほかの文</div>'}
     ${single ? '<button data-act="ballgood" class="small-btn">採用を決めていない文のうち、案が1つの文を全部「新」にする</button>' : ''}
     ${rows}
-    ${sk ? `<div class="muted small" style="margin-top:8px">触っていない文:</div><ul class="skipped small">${sk}</ul>` : ''}
+    ${sk ? `<details class="skipped-box"${skOpen.get(i.id) ?? skl.length <= 5 ? ' open' : ''}><summary class="muted small">触っていない文 ${skl.length}（おかしければ、その文を普通に指摘してください）</summary><ul class="skipped small">${sk}</ul></details>` : ''}
   </div>`;
 }
 
