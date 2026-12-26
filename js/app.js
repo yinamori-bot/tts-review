@@ -340,15 +340,43 @@ $('import').onchange = async e => {
     try { parsed.push({ f, d: JSON.parse(await f.text()) }); }
     catch { msgs.push(`${f.name}: 読めませんでした`); }
   }
-  // 講の情報 → 音 → 返事 の順に入れる
-  for (const { f, d } of parsed.filter(p => p.d.format === 'tts-review/chapter')) msgs.push(await importChapter(d));
+  // 講の情報 → 音 → 返事 の順に入れる（講と下調べを一緒に選んだときは、下調べを先に）
+  const chaps = parsed.filter(p => p.d.format === 'tts-review/chapter').sort((a, b) => !!lectureOf(b.d.id) - !!lectureOf(a.d.id));
+  for (const { f, d } of chaps) msgs.push(await importChapter(d));
   for (const f of audios) msgs.push(await importAudio(f));
   for (const { f, d } of parsed.filter(p => p.d.format === 'tts-review/reply')) msgs.push(await importReply(d));
   for (const { f, d } of parsed.filter(p => !['tts-review/chapter', 'tts-review/reply'].includes(p.d.format)))
     msgs.push(`${f.name}: このアプリのファイルではありません`);
+  msgs.push(...await tidyPre(true));
   toast(msgs.filter(Boolean).join('\n'), 5000);
   if (ch) await openChapter(ch.id, true); else renderHome();
 };
+
+// 下調べ（講を渡す前に、初めての語だけを聞いてもらう小さな講。id は「…_下調べ_第07講」）は、その講の音が
+// あとから届いたら用済みなので、一覧から消す。まだ Mac に渡していない指摘が残っていれば消さない（2026-12-26）
+const lectureOf = id => { const m = /^(.+)_下調べ(_第\d+(?:講|章))$/.exec(id); return m ? m[1] + m[2] : ''; };
+async function tidyPre(imported = false) {
+  const list = await db.all('chapters'), said = [];
+  for (const p of list) {
+    const c = list.find(c => c.id === lectureOf(p.id));
+    if (!c || !c.hasAudio || c.importedAt < p.importedAt) continue;
+    const n = (await db.byIndex('issues', 'chapter', p.id)).filter(i => i.unsent).length;
+    if (n) { if (imported) said.push(`${chapLabel(c)}の下調べ: Macに渡していない指摘が ${n} 件あるので残しました`); continue; }
+    await wipe(p.id);
+    said.push(`${chapLabel(c)}の下調べ: 講が届いたので一覧から消しました`);
+  }
+  return said;
+}
+
+// 講をこの端末から消す（講そのものは最後に消す。途中で切れても、次に続きから消せる）
+async function wipe(id) {
+  for (const i of await db.byIndex('issues', 'chapter', id)) {
+    for (const a of await db.byIndex('alts', 'issue', i.id)) await db.del('alts', a.id);
+    await db.del('issues', i.id);
+  }
+  await db.del('audio', id); await db.del('chapters', id);
+  db.save('pos:' + id, 0);
+}
 
 async function importChapter(d) {
   const old = await db.get('chapters', d.id);
@@ -1571,9 +1599,7 @@ $('send').onclick = async () => {
 // ---------------------------------------------------------------- 講を消す
 $('del-ch').onclick = async () => {
   if (!confirm(`「${ch.title}」をこの端末から消しますか？\n音・指摘・代案もすべて消えます（Macの側のファイルは残ります）。`)) return;
-  for (const i of issues) { for (const a of alts.get(i.id) || []) await db.del('alts', a.id); await db.del('issues', i.id); }
-  await db.del('audio', ch.id); await db.del('chapters', ch.id);
-  db.save('pos:' + ch.id, 0);
+  await wipe(ch.id);
   goHome(); toast('消しました');
 };
 window.addEventListener('pagehide', savePos);
@@ -1588,6 +1614,8 @@ document.addEventListener('visibilitychange', () => {
 // ---------------------------------------------------------------- 起動
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 (async () => {
+  const gone = await tidyPre().catch(() => []);      // 前の版のときに講が届いていた下調べも、ここで片づく
+  if (gone.length) toast(gone.join('\n'), 5000);
   const h = decodeURIComponent(location.hash.slice(1));
   if (h && await db.get('chapters', h)) openChapter(h); else renderHome();
 })();
