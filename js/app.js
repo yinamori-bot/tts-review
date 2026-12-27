@@ -25,6 +25,7 @@ const audio = $('audio');
 const altAudio = new Audio();
 let ch = null;            // 開いている講
 let issues = [];          // その講の指摘
+let pastPats = [];        // ほかの講の抑揚の指摘（型の候補を出すため）
 let alts = new Map();     // issueId -> [代案]
 let audioURL = null;
 let curIdx = -1;
@@ -480,6 +481,7 @@ async function openChapter(id, keepView = false) {
   const same = ch && ch.id === id && ch.audioId === c.audioId && audioURL;
   ch = c;
   issues = await db.byIndex('issues', 'chapter', id);
+  pastPats = (await db.all('issues')).filter(i => i.chapter !== id && i.kind === '抑揚' && (i.pattern || i.heardPattern));
   alts = new Map();
   for (const a of await db.all('alts')) {
     if (!issues.some(i => i.id === a.issue)) continue;
@@ -861,6 +863,8 @@ function openSheet(base) {
   $('s-base-lbl').textContent = draft.baseAlt ? `土台: ${draft.baseLabel}。この案の音を聞いて、おかしい所を指摘してください。${draft.id ? '' : '保存すると、この案を採用にします（戻って「この案にする」を押さなくてよい）。'}直した所はそのまま残すよう作ります`
     : draft.origOf ? `元の音（いまの講の音）で指摘します。${draft.id ? '' : '保存すると、一括の確認のこの文は「元のまま」を採用にします。'}` : '';
   renderSheetUnit(); renderKind(); renderPat(); renderHPat(); renderSame();
+  if ($('s-how')) $('s-how').open = false;
+  if ($('s-heard-box')) $('s-heard-box').open = !!draft.heardPattern;     // 任意なので畳んでおく。入れてあれば開く
   $('sheet').hidden = false; $('sheet-bg').hidden = false;
   $('sheet').querySelector('.sheet-body').scrollTop = 0;
 }
@@ -940,7 +944,7 @@ function wordCore(t) {
   return [...c].length > 1 && /[一-龥々ァ-ヶー]$/.test(c) && !/^[何誰]/.test(c) ? c : t;
 }
 function renderSame() {
-  renderLevel();
+  renderLevel(); renderSug();
   const el = $('s-allsame-hint'); if (!el || !draft) return;
   const on = $('s-allsame').checked, yo = draft.kind === '抑揚';
   let t = yo ? '上の「正しい型」のとおりに、この文と、この文より後ろの同じ語をまとめて直して返します（助詞が違っても同じ語とみます。前の文には当てません）。Mac が音の高さを測り、型から外れている文だけを作り直します。'
@@ -1004,8 +1008,41 @@ $('p-d').onclick = () => { draft.pattern += 'D'; renderPat(); };
 $('p-x').onclick = () => { draft.pattern += '.'; renderPat(); };
 $('p-bs').onclick = () => { draft.pattern = draft.pattern.slice(0, -1); renderPat(); };
 $('p-clr').onclick = () => { draft.pattern = ''; renderPat(); };
+// 型の候補（2026-12-27）: 押すと型がまるごと入る。前に同じ語へ入れた型（ほかの講も）を先に、1字でも押してあれば、
+// その続きになる型をよく使う順に。第1〜6講では、前にもあった語の 87% が前と同じ型だった
+const bare = t => t.replace(/^[、。「」『』（）\s]+|[、。「」『』（）\s]+$/g, '');
+function patSug(field) {
+  const typed = draft[field] || '';
+  const past = [...pastPats, ...issues].filter(i => i.id !== draft.id && i.kind === '抑揚' && i[field] && i[field].length > typed.length && i[field].startsWith(typed));
+  const rank = l => {
+    const m = new Map();
+    for (const i of l) { const x = m.get(i[field]) || { p: i[field], n: 0, at: '' }; x.n++; if ((i.created || '') > x.at) x.at = i.created; m.set(i[field], x); }
+    return [...m.values()].sort((a, b) => b.n - a.n || b.at.localeCompare(a.at)).map(x => x.p);
+  };
+  let same = [];
+  if (field === 'pattern' && draft.span && anchor < 0) {
+    const w = bare(draft.span.text), c = wordCore(w), tail = t => [...t].length - [...wordCore(t)].length;
+    const l = past.filter(i => i.span).map(i => ({ i, t: bare(i.span.text) }));
+    // 助詞だけ違う同じ語（青空の・青空が）も、助詞の字数が同じなら型は同じとみる
+    same = [...new Set([...rank(l.filter(x => x.t === w).map(x => x.i)), ...rank(l.filter(x => c !== w && x.t !== w && wordCore(x.t) === c && tail(x.t) === tail(w)).map(x => x.i))])].slice(0, 3);
+  }
+  const more = typed ? rank(past).filter(p => !same.includes(p)).slice(0, Math.max(0, 6 - same.length)) : [];
+  return [...same.map(p => ({ p, same: true })), ...more.map(p => ({ p }))];
+}
+function renderSug() {
+  if (!draft) return;
+  for (const [id, field] of [['s-pat-sug', 'pattern'], ['s-hpat-sug', 'heardPattern']]) {
+    const el = $(id); if (!el) continue;      // 古い index.html が残っている間（更新の途中）
+    const l = draft.kind === '抑揚' ? patSug(field) : [];
+    el.innerHTML = l.length ? l.map(x => `<button data-p="${x.p}" class="${x.same ? 'same' : ''}">${x.same ? '<small>前と同じ語</small>' : ''}${x.p.replace(/\./g, '＊')}<small>${x.p.length}字</small></button>`).join('')
+      : `<span class="muted small">${draft[field] ? '続きの候補はありません' : '1字押すと、よく使う型がここに出ます'}</span>`;
+    el.scrollLeft = 0;
+  }
+}
+for (const [id, field, draw] of [['s-pat-sug', 'pattern', () => renderPat()], ['s-hpat-sug', 'heardPattern', () => renderHPat()]])
+  $(id)?.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b && draft) { draft[field] = b.dataset.p; draw(); } });
 // いまの聞こえ方も同じ U/D ボタンで入れる（前は文字入力だった）
-function renderHPat() { const h = draft.heardPattern; $('s-hpat').textContent = h ? h.split('').join(' ') + `（${h.replace(/[^UD]/g, '').length}字）` : '（未入力）'; }
+function renderHPat() { const h = draft.heardPattern; $('s-hpat').textContent = h ? h.split('').join(' ') + `（${h.replace(/[^UD]/g, '').length}字）` : '（未入力）'; renderSug(); }
 $('hp-u').onclick = () => { draft.heardPattern += 'U'; renderHPat(); };
 $('hp-d').onclick = () => { draft.heardPattern += 'D'; renderHPat(); };
 $('hp-bs').onclick = () => { draft.heardPattern = draft.heardPattern.slice(0, -1); renderHPat(); };
@@ -1205,6 +1242,8 @@ function spotsHtml(i, a, spots) {
     return `<div class="spot${x.ids.some(id => mine.has(id)) ? ' mine' : ''}"><span class="sl">${spotLabel(x)}</span>${SPOT.map(([k, t]) => `<button data-spot="${x.g.id}" data-sv="${k}" class="${cur === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
   }).join('')}</div>`;
 }
+// 案へのコメントは、押したら欄を開く（書いてあれば開いたまま）。使うことが減ったので、ふだんは畳む（2026-12-27）
+const noteOpen = new Set();
 function proposalsHtml(i, as) {
   const d = i.decision || {};
   // 返事ごと（何回目の案か）に見出しを付ける。最終判断は各案の行の「これにする」で選ぶ
@@ -1219,13 +1258,13 @@ function proposalsHtml(i, as) {
     prev = r;
     return `${hdr}<div class="alt" data-alt="${a.id}">
       <div class="arow"><button class="pbtn" data-act="alt">▶</button>
-        <div><div class="lbl">${esc(a.label)}</div>${a.note ? `<div class="muted small">${esc(a.note)}</div>` : ''}</div></div>
+        <div class="al"><div class="lbl">${esc(a.label)}</div>${a.note ? `<div class="muted small">${esc(a.note)}</div>` : ''}</div>
+        ${v.note || noteOpen.has(a.id) ? '' : '<button data-act="note" class="note-btn">コメント</button>'}</div>
       <div class="vh">文全体の評価</div>
       <div class="verdicts">${RATE.map(([k, t]) => `<button data-v="${k}" class="${v.v === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       ${spotsHtml(i, a, spots)}
-      <input data-act="vnote" placeholder="この案へのコメント" value="${esc(v.note || '')}">
-      <div class="choices"><button data-choice="${a.id}" class="${d.choice === a.id ? 'on' : ''}">${d.choice === a.id ? '★ この案に決めた' : 'この案にする'}</button></div>
-      <button data-act="onbase" class="small-btn">この案の音で、ほかの所を指摘</button>
+      ${v.note || noteOpen.has(a.id) ? `<input data-act="vnote" placeholder="この案へのコメント" value="${esc(v.note || '')}">` : ''}
+      <div class="choices two"><button data-choice="${a.id}" class="${d.choice === a.id ? 'on' : ''}">${d.choice === a.id ? '★ この案に決めた' : 'この案にする'}</button><button data-act="onbase" class="onbase">この案の音で、<wbr>ほかの所を指摘</button></div>
     </div>`;
   }).join('');
   const chosen = as.find(a => a.id === d.choice);
@@ -1236,7 +1275,7 @@ function proposalsHtml(i, as) {
   const grp = groupOf(i);
   return `<div class="props">
     <div class="props-h">${grp.length > 1 ? `この文の指摘 ${grp.length} 件（${grp.map(g => esc(g.span?.text || g.kind)).join('・')}）をまとめた案 ${as.length} 案` : `提案 ${as.length} 案`}</div>
-    <p class="muted small">案ごとに、文全体の評価と、指摘箇所それぞれの評価（◎良い ○可 △惜しい ×不可）を付けてください。${spots.length > 1 ? '指摘箇所には、この文で前に直した所も並びます（崩れていたら × に）。' : ''}</p>
+    <p class="muted small">案ごとに ◎良い ○可 △惜しい ×不可 を付けてください。文全体を ◎ にすると、まだ付けていない指摘箇所も ◎ になります。${spots.length > 1 ? '前に直した所も並びます（崩れていたら × に）。' : ''}</p>
     <div class="arow orig"><button class="pbtn" data-act="orig">▶</button><div class="lbl">元の音</div></div>
     ${rows}
     <div class="decide">
@@ -1401,6 +1440,19 @@ function toNextIfGone(id, after) {
   if (!el) return;
   scroller.scrollTo({ top: scrollTopOf(el), behavior: 'smooth' });
 }
+// 文全体を ◎ にしたら、まだ付けていない指摘箇所も ◎ で埋める（2026-12-27）。第4〜6講では、文全体が ◎ の案の 99% が箇所も全部 ◎ だった。
+// 埋めた所は i.spotsAuto[案のid] に覚えておき、文全体の ◎ をやめたら一緒に外す（自分で押した所は触らない）
+function fillSpots(i, a, v) {
+  const auto = i.spotsAuto?.[a.id];
+  if (auto) { for (const id of auto) delete i.spots?.[a.id]?.[id]; delete i.spotsAuto[a.id]; }
+  if (v !== 'good') return;
+  const add = sentenceSpots(a.unit ?? i.unit, a.batch ? [i] : []).filter(x => !spotVal(i, a, x)).map(x => x.g.id);
+  if (!add.length) return;
+  i.spots = i.spots || {}; i.spots4 = true;
+  const sp = i.spots[a.id] = i.spots[a.id] || {};
+  for (const id of add) sp[id] = 'good';
+  (i.spotsAuto = i.spotsAuto || {})[a.id] = add;
+}
 async function onIssueClick(e, i) {
   const aid = e.target.closest('[data-alt]')?.dataset.alt;
   const a = !aid ? null : aid.startsWith(ORIG) ? origAlt(+aid.slice(ORIG.length)) : (alts.get(i.id) || []).find(x => x.id === aid);
@@ -1416,6 +1468,7 @@ async function onIssueClick(e, i) {
   else if (act === 'medit') { const m = issues.find(x => x.id === e.target.dataset.mid); if (m) openSheet(m); }
   else if (act === 'add') openSheet({ unit: i.unit, at: ch.units[i.unit]?.t0 ?? i.t0 });
   else if (act === 'alt') playAlt(a, e.target);
+  else if (act === 'note' && a) { noteOpen.add(a.id); renderIssues(); $('issues').querySelector(`.issue[data-id="${i.id}"] [data-alt="${a.id}"] input[data-act="vnote"]`)?.focus(); }
   // 直した所は良いが、ほかの語（多くは直した語のすぐ後ろ）がおかしい案: その案を土台にして指摘する。
   // 講に入れて組み直すのを待たずに、次の直しを頼める（Mac は土台の案の字から作り、両方を満たす取りを探す）
   // 元の音で指摘: ふつうの新しい指摘（いまの講の音に対して）。保存すると、一括の確認のこの文は「元のまま」を採る
@@ -1432,6 +1485,7 @@ async function onIssueClick(e, i) {
     const x = sentenceSpots(a.unit ?? i.unit, a.batch ? [i] : []).find(x => x.g.id === g) || { ids: [g] };
     const cur = spotVal(i, a, x);
     for (const id of x.ids) delete sp[id];        // 同じ所の古い指摘に付けた評価は、いまの指摘に移す
+    if (i.spotsAuto?.[a.id]) i.spotsAuto[a.id] = i.spotsAuto[a.id].filter(id => !x.ids.includes(id));     // 自分で押した所は、もう「埋めた所」ではない
     if (cur !== sv) sp[g] = sv;
     await touch(i);
   }
@@ -1464,6 +1518,7 @@ async function onIssueClick(e, i) {
     // 一括の確認では、評価を変える前に、前の版の「○＝採用」を採用として残しておく
     if (a.batch && !i.bpick) i.bpick = { ...picksOf(i) };
     i.verdicts[a.id] = cur;
+    fillSpots(i, a, cur.v);
     await touch(i);
   } else if (e.target.dataset.choice) {
     const c = e.target.dataset.choice;
@@ -1626,7 +1681,7 @@ $('send').onclick = async () => {
       verdicts: [...new Set([...Object.keys(i.verdicts || {}), ...Object.keys(i.spots || {})])]
         .map(alt => ({ alt, v: (i.verdicts || {})[alt] || {}, sp: Object.fromEntries(Object.entries((i.spots || {})[alt] || {}).filter(([, x]) => x)) }))
         .filter(({ v, sp }) => v.v || v.note || Object.keys(sp).length)
-        .map(({ alt, v, sp }) => ({ alt, verdict: v.v || '', note: v.note || '', at: v.at, ...(Object.keys(sp).length ? { spots: sp } : {}) })),
+        .map(({ alt, v, sp }) => ({ alt, verdict: v.v || '', note: v.note || '', at: v.at, ...(Object.keys(sp).length ? { spots: sp } : {}), ...(i.spotsAuto?.[alt]?.length ? { spotsAuto: i.spotsAuto[alt] } : {}) })),
       group: i.group || null, groupOf: i.groupOf || null,
       ...((alts.get(i.id) || []).some(a => a.batch) ? { batchPicks: Object.entries(picksOf(i)).map(([unit, choice]) => ({ unit: +unit, choice })) } : {}),
       decision: i.decision ? { choice: i.decision.choice, instruction: i.decision.instruction || '', at: i.decision.at } : null,

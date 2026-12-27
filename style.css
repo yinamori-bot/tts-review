@@ -168,8 +168,8 @@ p { margin: 6px 0; }
 .chars span.sel { background: var(--sel-bg); }
 .chars span.anchor { outline: 2px solid var(--accent); }
 .read { padding: 4px 0 8px; border-bottom: 1px dashed var(--border); }
-.kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
-.kinds button { border-radius: 999px; padding: 8px 14px; }
+.kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 6px; margin: 12px 0 4px; }
+.kinds button { border-radius: 999px; padding: 9px 0; font-size: 14px; white-space: nowrap; }
 .kinds button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 /* 一括の確認の「触っていない文」。多いので畳んでおく */
 details.skipped-box { margin-top: 10px; }
@@ -191,6 +191,18 @@ details.skipped-box summary { cursor: pointer; padding: 8px 0; }
 .places span.cut::after { content: ""; position: absolute; right: -9px; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: var(--accent); }
 .kfield { background: var(--soft); border-radius: 12px; padding: 8px 12px; margin-top: 8px; }
 .pat { margin: 6px 0; }
+/* 型のボタンは一段に収める。よく押す 高 U・低 D を広く */
+.keys { flex-wrap: nowrap; gap: 6px; }
+.keys button { flex: none; min-width: 40px; height: 48px; padding: 0 8px; font-size: 14px; white-space: nowrap; }
+.keys button:nth-child(-n+2) { flex: 1 1 56px; font-size: 16px; font-weight: 600; }
+/* 型の候補: 横に送れる一段。高さを決めておき、押すたびに上下のボタンが動かないようにする */
+.sugs { display: flex; gap: 8px; align-items: center; overflow-x: auto; height: 48px; margin: 4px -12px 0; padding: 0 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.sugs::-webkit-scrollbar { display: none; }
+.sugs button { flex: none; padding: 8px 12px; border-radius: 999px; font-family: ui-monospace, Menlo, monospace; font-size: 15px; letter-spacing: .08em; white-space: nowrap; }
+.sugs button.same { border-color: var(--accent); color: var(--accent); }
+.sugs button small { font-family: -apple-system, system-ui, sans-serif; font-size: 11px; letter-spacing: 0; opacity: .75; margin-left: 5px; }
+.sugs button.same small:first-child { margin: 0 6px 0 0; }
+.fold summary { cursor: pointer; padding: 8px 0; }
 .pat-show { font-family: ui-monospace, Menlo, monospace; font-size: 22px; letter-spacing: .25em; }
 
 /* 指摘の一覧 */
@@ -223,6 +235,12 @@ details.skipped-box summary { cursor: pointer; padding: 8px 0; }
 .verdicts button.on[data-v="close"] { background: var(--s-sent); color: #fff; border-color: var(--s-sent); }
 .verdicts button.on[data-v="reject"] { background: var(--s-new); color: #fff; border-color: var(--s-new); }
 .alt input, .decide textarea { width: 100%; margin-top: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 15px; font-family: inherit; box-sizing: border-box; }
+/* 案の行: 名前の右に「コメント」、下は「この案にする」と「ほかの所を指摘」を横に */
+.arow .al { flex: 1; min-width: 0; }
+.note-btn { flex: none; border: 0; background: none; color: var(--accent); font-size: 13px; padding: 10px 4px; margin: -2px 0; }
+.choices.two { flex-wrap: nowrap; }
+.choices.two button { flex: 1 1 0; }
+.choices.two .onbase { flex-grow: 1.2; font-size: 13px; line-height: 1.25; padding: 4px 6px; word-break: keep-all; }
 .decide { border-top: 2px solid var(--border); padding-top: 10px; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .choices button { flex: 1 1 30%; padding: 10px 0; border-radius: 10px; font-size: 14px; }

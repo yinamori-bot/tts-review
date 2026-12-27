@@ -50,7 +50,8 @@
     "note": "…",
     "allSame": false,
     "verdicts": [{ "alt": "代案のid|orig:文の番号", "verdict": "good|ok|close|reject|", "note": "…", "at": "ISO",
-                   "spots": { "指摘のid": "good|ok|close|reject" } }],   // 指摘箇所ごとの評価
+                   "spots": { "指摘のid": "good|ok|close|reject" },   // 指摘箇所ごとの評価
+                   "spotsAuto": ["指摘のid"] }],   // 任意: 文全体の ◎ に合わせてアプリが ◎ で埋めた箇所（本人が押したものではない。v49 から）
     "group": ["代表のid", "…"], "groupOf": "代表のid",          // まとめた案のときだけ
     "decision": { "choice": "代案のid|none", "instruction": "全部不採用のときの新しい指示", "at": "ISO" },
     "replies": ["受け取った返事のid"]
