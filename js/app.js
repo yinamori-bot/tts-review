@@ -453,6 +453,7 @@ async function importReply(d) {
       }
     }
     i.replies.push({ id: it.id || uid(), at: d.created, note: it.note || '', status: it.status || 'alts', skipped: it.skipped || [] });
+    const redone = new Set();     // 一括の確認で「全部不採用」にしていて、作り直した案が届いた文
     for (const a of it.alts || []) {
       if (await db.get('alts', a.id)) continue;
       const blob = await (await fetch(`data:${a.mime || 'audio/mp4'};base64,${a.data}`)).blob();
@@ -460,7 +461,14 @@ async function importReply(d) {
       // 一括の確認: 同じ語を直した、別の文の音（unit がその文）
       if (it.status === 'batch' && a.unit != null) Object.assign(rec, { batch: true, unit: a.unit, unitText: a.unitText || '', ...(a.spots?.length ? { spots: a.spots } : {}) });
       await db.put('alts', rec);
+      if (rec.batch && i.bpick?.[a.unit] === 'none') redone.add(a.unit);
       na++;
+    }
+    // 作り直した案が届いた文は、また選べるように「全部不採用」を外す（出した指示は「前に出した指示」に残す）
+    for (const k of redone) {
+      const r = i.bredo?.[k];
+      if (r?.instruction) ((i.pastRedo = i.pastRedo || {})[k] = i.pastRedo[k] || []).push(r);
+      delete i.bpick[k]; if (i.bredo) delete i.bredo[k];
     }
     if (it.status !== 'batch' && (it.alts || []).length && i.decision?.choice === 'none') {
       (i.pastDecisions = i.pastDecisions || []).push(i.decision); i.decision = null;
@@ -1234,10 +1242,10 @@ function spotLabel(x) {
 }
 // 案 a の、箇所ごとの評価。i.spots[案のid][指摘のid] = 'good'|'ok'|'close'|'reject'（古い同じ所の指摘に付けた評価も読む）
 const spotVal = (i, a, x) => { const sp = (i.spots || {})[a.id] || {}; return x.ids.map(id => sp[id]).find(Boolean) || ''; };
-function spotsHtml(i, a, spots) {
+function spotsHtml(i, a, spots, head = true) {
   if (!spots.length) return '';
   const mine = new Set(groupOf(i).map(g => g.id));
-  return `<div class="spots"><div class="vh">指摘箇所の評価<span>（文の順）</span></div>${spots.map(x => {
+  return `<div class="spots">${head ? '<div class="vh">指摘箇所の評価<span>（文の順）</span></div>' : ''}${spots.map(x => {
     const cur = spotVal(i, a, x);
     return `<div class="spot${x.ids.some(id => mine.has(id)) ? ' mine' : ''}"><span class="sl">${spotLabel(x)}</span>${SPOT.map(([k, t]) => `<button data-spot="${x.g.id}" data-sv="${k}" class="${cur === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
   }).join('')}</div>`;
@@ -1289,8 +1297,13 @@ function proposalsHtml(i, as) {
 
 // 一括の確認: この文より後ろの同じ語を同じ直し方で直した文を並べる。
 // 各案の評価（◎○△×、Mac への手がかり）と、その文で何を採るか（元のまま／案のどれか）は別に付ける。
-const skOpen = new Map();     // 「触っていない文」を開いたか（評価を押すと一覧を描き直すので、覚えておく）
-$('issues').addEventListener('toggle', e => { const d = e.target; if (d.classList?.contains('skipped-box') && d.isConnected) skOpen.set(d.closest('.issue').dataset.id, d.open); }, true);
+// 畳んだ所（触っていない文・前の回の案・ほかの文）を開いたか。評価を押すと一覧を描き直すので、覚えておく
+const foldOpen = new Map();
+$('issues').addEventListener('toggle', e => { const d = e.target; if (d.dataset?.fold && d.isConnected) foldOpen.set(d.dataset.fold, d.open); }, true);
+function foldAttr(key, def) {
+  if (!foldOpen.has(key)) foldOpen.set(key, !!def);     // 初めに決めた開け閉めを保つ（採用を押した途端に閉じて、画面が動かないように）
+  return `data-fold="${key}"${foldOpen.get(key) ? ' open' : ''}`;
+}
 const skippedOf = i => (i.replies || []).flatMap(r => r.skipped || []);
 // 同じ文に案が複数あるとき（作り直しを重ねたときなど）は、文を1回だけ出して案をその下に並べる
 function batchGroups(bat) {
@@ -1298,7 +1311,7 @@ function batchGroups(bat) {
   for (const a of bat) { if (!m.has(a.unit)) m.set(a.unit, []); m.get(a.unit).push(a); }
   return [...m.entries()].sort((x, y) => x[0] - y[0]);
 }
-// 文ごとの採用: i.bpick[文の番号] = 案のid | 'orig'。前の版（○ が採用を兼ねていた）は ○ の案を採用として読む
+// 文ごとの採用: i.bpick[文の番号] = 案のid | 'orig' | 'none'（全部不採用＝その文だけ作り直す。指示は i.bredo[文の番号]）。前の版（○ が採用を兼ねていた）は ○ の案を採用として読む
 function picksOf(i) {
   if (i.bpick) return i.bpick;
   const p = {};
@@ -1312,42 +1325,61 @@ const origAlt = k => ({ id: ORIG + k, unit: k, batch: true, orig: true, label: `
 function batchHtml(i, bat) {
   const groups = batchGroups(bat);
   const pk = picksOf(i);
-  const rated = groups.filter(([k]) => pk[k]).length;
-  const rows = groups.map(([k, as]) => {
+  const rated = gs => gs.filter(([k]) => pk[k] && pk[k] !== 'none').length;
+  const asked = groups.filter(([k]) => pk[k] === 'none').length;
+  const unitHtml = ([k, as]) => {
     const u = ch.units[k];
     const spots = sentenceSpots(k, [i]);
     // 元・新（案1…）の評価の段。pb は左の ▶ の丸（元はいまの講のその文を鳴らす）
-    const blk = (a, head, pb) => {
+    // 案が3つ並んでも長くならないように、「この音で、ほかの所を指摘」は名前の右、指摘箇所の見出しは初めの「元」にだけ出す
+    const blk = (a, head, note, pb) => {
       const v = i.verdicts[a.id] || {};
       return `<div class="balt${a.orig ? ' borig' : ''}" data-alt="${a.id}">
-        ${head ? `<div class="small muted">${head}</div>` : ''}
+        <div class="bhead"><span class="lbl">${head}</span><button data-act="onbase" class="note-btn">この音で、ほかの所を指摘</button></div>
+        ${note ? `<div class="small muted bnote">${esc(note)}</div>` : ''}
         <div class="arow">${pb}
           <div class="verdicts" style="flex:1;margin-top:0">${RATE.map(([kk, t]) => `<button data-v="${kk}" class="${v.v === kk ? 'on' : ''}">${t}</button>`).join('')}</div></div>
-        ${spotsHtml(i, a, spots)}
+        ${spotsHtml(i, a, spots, !!a.orig)}
         ${v.v === 'close' || v.v === 'reject' || v.note ? `<input data-act="vnote" placeholder="どこがだめか（任意）" value="${esc(v.note || '')}">` : ''}
-        <button data-act="onbase" class="small-btn">この音で、ほかの所を指摘</button>
       </div>`;
     };
-    const cands = blk(origAlt(k), '', `<button class="pbtn" data-act="borig" data-k="${k}" title="元の音">元</button>`)
-      + as.map((a, n) => blk(a, as.length > 1 || a.note ? `${as.length > 1 ? `案${n + 1}` : ''}${as.length > 1 && a.note ? '・' : ''}${esc(a.note || '')}` : '',
-        `<button class="pbtn" data-act="alt" title="直した音">${as.length > 1 ? n + 1 : '新'}</button>`)).join('');
-    const opts = [['orig', '元のまま'], ...as.map((a, n) => [a.id, as.length > 1 ? `案${n + 1}` : '新'])];
+    // 案の番号は回をまたいで通しにする（下の「採用」に同じ名前が並ばないように）
+    const altBlk = a => { const n = as.indexOf(a) + 1; return blk(a, as.length > 1 ? `案${n}` : '直した音', a.note,
+      `<button class="pbtn" data-act="alt" title="直した音">${as.length > 1 ? n : '新'}</button>`); };
+    const rounds = [...new Set(as.map(a => a.created || ''))];
+    const last = as.filter(a => (a.created || '') === rounds.at(-1)), old = as.filter(a => !last.includes(a));
+    const cands = blk(origAlt(k), '元の音', '', `<button class="pbtn" data-act="borig" data-k="${k}" title="元の音">元</button>`)
+      + (old.length ? `<details class="old-alts" ${foldAttr(`${i.id}:old${rounds.length}:${k}`, old.some(a => a.id === pk[k]))}><summary class="muted small">前の回の案（案1${old.length > 1 ? `〜${old.length}` : ''}）</summary>${old.map(altBlk).join('')}</details><div class="round">${rounds.length}回目の案（最新）</div>` : '')
+      + last.map(altBlk).join('');
+    const opts = [['orig', '元のまま'], ...as.map((a, n) => [a.id, as.length > 1 ? `案${n + 1}` : '新']), ['none', '全部不採用（作り直す）']];
+    const cls = id => [id === 'orig' || id === 'none' ? id : '', pk[k] === id ? 'on' : ''].join(' ').trim();
+    const past = (i.pastRedo?.[k] || []).map(r => `<div class="muted small">前に出した指示: ${esc(r.instruction)}</div>`).join('');
     return `<div class="alt bunit">
       <div class="small muted">#${k + 1}・${fmt(u?.t0 ?? 0)}${as.length > 1 ? `・案 ${as.length} つ` : ''}</div>
       <div class="btxt">${esc(as[0].unitText || u?.display || '')}</div>
       ${cands}
-      <div class="bpick"><span class="small muted">採用</span>${opts.map(([id, t]) => `<button data-bpick="${id}" data-k="${k}" class="${pk[k] === id ? 'on' + (id === 'orig' ? ' orig' : '') : ''}">${pk[k] === id ? '★ ' : ''}${t}</button>`).join('')}</div>
+      <div class="bpick"><span class="small muted">採用</span>${opts.map(([id, t]) => `<button data-bpick="${id}" data-k="${k}" class="${cls(id)}">${pk[k] === id && id !== 'none' ? '★ ' : ''}${t}</button>`).join('')}</div>
+      ${pk[k] === 'none' ? `<textarea data-act="binstr" data-k="${k}" rows="2" placeholder="新しい指示（任意。例: 「の」を上げたまま、もう少しゆっくり）">${esc(i.bredo?.[k]?.instruction || '')}</textarea>
+      <div class="muted small">Mac に渡すと、この文だけ作り直し、次の返事で新しい案が並びます。</div>` : ''}
+      ${past}
     </div>`;
-  }).join('');
+  };
+  // 作り直した案が届いた文を上に出し、ほかの文は畳んだ中へ（全部決めてあれば閉じておく）。並びは採用を押しても変えない
+  const newest = bat.map(a => a.created || '').sort().at(-1);
+  const remade = groups.filter(([, as]) => as.some(a => (a.created || '') === newest) && as.some(a => (a.created || '') !== newest));
+  const rest = groups.filter(g => !remade.includes(g));
+  const rows = !remade.length ? rest.map(unitHtml).join('')
+    : `<div class="props-h remade">作り直した文 ${remade.length}</div>${remade.map(unitHtml).join('')}`
+      + (rest.length ? `<details class="rest-box" ${foldAttr(`${i.id}:rest${newest}`, rated(rest) < rest.length)}><summary class="muted small">ほかの文 ${rest.length}（採用を決めた ${rated(rest)}/${rest.length}）</summary>${rest.map(unitHtml).join('')}</details>` : '');
   const skl = skippedOf(i);
   const sk = skl.map(x => `<li><button data-act="borig" data-k="${x.unit}" class="small-btn" title="いまの講の音">▶</button> #${x.unit + 1} ${esc(x.text || ch.units[x.unit]?.display || '')}<span class="muted">（${esc(x.reason || '')}）</span></li>`).join('');
   const single = groups.some(([k, as]) => as.length === 1 && !pk[k]);
   return `<div class="props batch">
-    ${groups.length ? `<div class="props-h">一括の確認 ${groups.length} 文（採用を決めた ${rated}/${groups.length}）</div>
-    <p class="muted small">${groups.some(([k]) => k === i.unit) ? '指摘した文と、' : ''}同じ語をまとめて直した文です。「元」と「新」を聞き比べ、それぞれの評価（ボタンの段は文全体、その下は指摘箇所ごと）と、その文で採るもの（元のまま／新）を別々に付けてください。評価は付けなくても構いません。</p>` : '<div class="props-h">同じ語のほかの文</div>'}
+    ${groups.length ? `<div class="props-h">一括の確認 ${groups.length} 文（採用を決めた ${rated(groups)}/${groups.length}${asked ? `・作り直し ${asked}` : ''}）</div>
+    <p class="muted small">${groups.some(([k]) => k === i.unit) ? '指摘した文と、' : ''}同じ語をまとめて直した文です。文ごとに「元」と直した音を聞き比べ、評価（ボタンの段は文全体、その下は指摘箇所ごと）と、その文で採るもの（元のまま／直した音）を別々に付けてください。どれも良くなければ「全部不採用」を押すと、その文だけ作り直します。評価は付けなくても構いません。</p>` : '<div class="props-h">同じ語のほかの文</div>'}
     ${single ? '<button data-act="ballgood" class="small-btn">採用を決めていない文のうち、案が1つの文を全部「新」にする</button>' : ''}
     ${rows}
-    ${sk ? `<details class="skipped-box"${skOpen.get(i.id) ?? skl.length <= 5 ? ' open' : ''}><summary class="muted small">触っていない文 ${skl.length}（おかしければ、その文を普通に指摘してください）</summary><ul class="skipped small">${sk}</ul></details>` : ''}
+    ${sk ? `<details class="skipped-box" ${foldAttr(`${i.id}:skipped`, skl.length <= 5)}><summary class="muted small">触っていない文 ${skl.length}（おかしければ、その文を普通に指摘してください）</summary><ul class="skipped small">${sk}</ul></details>` : ''}
   </div>`;
 }
 
@@ -1363,7 +1395,7 @@ function renderIssues() {
   $('send-info').textContent = (unsent ? `まだMacに渡していない変更: ${unsent} 件` : (ch.sentAt ? `最後に渡した: ${new Date(ch.sentAt).toLocaleString('ja-JP')}` : '')) + `　保存先: ${saveDir(ch)}`;
   if (!list.length) { $('issues').innerHTML = `<p class="muted card">${filter === 'done' ? '済みの指摘はありません' : '対応中の指摘はありません。本文を聞いて、気になったら「⚑ 指摘」を押してください。'}</p>`; return; }
   $('issues').innerHTML = list.map(i => {
-    const as = (alts.get(i.id) || []).sort((a, b) => (a.created || '').localeCompare(b.created || '') || a.label.localeCompare(b.label, 'ja'));
+    const as = (alts.get(i.id) || []).sort((a, b) => (a.created || '').localeCompare(b.created || '') || a.label.localeCompare(b.label, 'ja', { numeric: true }));
     const replies = (i.replies || []).filter(r => r.note).map(r => `<div class="reply">Mac: ${esc(r.note)}</div>`).join('');
     const own = as.filter(a => !a.batch), bat = as.filter(a => a.batch).sort((a, b) => a.unit - b.unit);
     const lead = i.groupOf && issues.find(x => x.id === i.groupOf);
@@ -1508,6 +1540,7 @@ async function onIssueClick(e, i) {
     i.bpick = { ...picksOf(i) };
     if (i.bpick[k] === c) delete i.bpick[k]; else i.bpick[k] = c;
     i.bpickAt = new Date().toISOString();
+    if (i.bpick[k] === 'none') (i.bredo = i.bredo || {})[k] = { instruction: i.bredo?.[k]?.instruction || '', at: i.bpickAt };
     await touch(i);
   }
   else if (act === 'close') { i.stage = 'done'; i.resolution = i.resolution || 'closed'; await touch(i); }
@@ -1549,6 +1582,15 @@ $('issues').addEventListener('change', async e => {
       g.decision.instruction = i.decision.instruction; g.decision.at = i.decision.at;
       g.unsent = true; g.updated = i.updated; await db.put('issues', g);
     }
+    $('send-info').textContent = `まだMacに渡していない変更: ${issues.filter(x => x.unsent).length} 件　保存先: ${saveDir(ch)}`;
+    return;
+  }
+  if (act === 'binstr') {     // 一括の確認で全部不採用にした文への、新しい指示
+    const i = issues.find(x => x.id === e.target.closest('.issue').dataset.id), k = +e.target.dataset.k;
+    if (i.bpick?.[k] !== 'none') return;
+    i.unsent = true; i.updated = new Date().toISOString();
+    (i.bredo = i.bredo || {})[k] = { instruction: e.target.value.trim(), at: i.updated };
+    await db.put('issues', i);
     $('send-info').textContent = `まだMacに渡していない変更: ${issues.filter(x => x.unsent).length} 件　保存先: ${saveDir(ch)}`;
     return;
   }
@@ -1683,7 +1725,7 @@ $('send').onclick = async () => {
         .filter(({ v, sp }) => v.v || v.note || Object.keys(sp).length)
         .map(({ alt, v, sp }) => ({ alt, verdict: v.v || '', note: v.note || '', at: v.at, ...(Object.keys(sp).length ? { spots: sp } : {}), ...(i.spotsAuto?.[alt]?.length ? { spotsAuto: i.spotsAuto[alt] } : {}) })),
       group: i.group || null, groupOf: i.groupOf || null,
-      ...((alts.get(i.id) || []).some(a => a.batch) ? { batchPicks: Object.entries(picksOf(i)).map(([unit, choice]) => ({ unit: +unit, choice })) } : {}),
+      ...((alts.get(i.id) || []).some(a => a.batch) ? { batchPicks: Object.entries(picksOf(i)).map(([unit, choice]) => ({ unit: +unit, choice, ...(choice === 'none' ? { instruction: i.bredo?.[unit]?.instruction || '', at: i.bredo?.[unit]?.at || i.bpickAt } : {}) })) } : {}),
       decision: i.decision ? { choice: i.decision.choice, instruction: i.decision.instruction || '', at: i.decision.at } : null,
       replies: (i.replies || []).map(r => r.id),
     })),
