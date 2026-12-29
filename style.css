@@ -199,11 +199,21 @@ details.skipped-box summary { cursor: pointer; padding: 8px 0; }
 .sugs { display: flex; gap: 8px; align-items: center; overflow-x: auto; height: 48px; margin: 4px -12px 0; padding: 0 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .sugs::-webkit-scrollbar { display: none; }
 .sugs button { flex: none; padding: 8px 12px; border-radius: 999px; font-family: ui-monospace, Menlo, monospace; font-size: 15px; letter-spacing: .08em; white-space: nowrap; }
+.sugs button[data-ins] { font-family: inherit; font-size: 14px; letter-spacing: 0; }
+.sugs span { white-space: nowrap; }
 .sugs button.same { border-color: var(--accent); color: var(--accent); }
 .sugs button small { font-family: -apple-system, system-ui, sans-serif; font-size: 11px; letter-spacing: 0; opacity: .75; margin-left: 5px; }
 .sugs button.same small:first-child { margin: 0 6px 0 0; }
 .fold summary { cursor: pointer; padding: 8px 0; }
-.pat-show { font-family: ui-monospace, Menlo, monospace; font-size: 22px; letter-spacing: .25em; }
+.pat-show { display: block; font-family: ui-monospace, Menlo, monospace; font-size: 22px; line-height: 30px; }
+/* 型の1字ずつ。見た目の行の高さは変えずに、押せる所だけ上下に広げる（::after） */
+.pat-show b { display: inline-block; vertical-align: top; min-width: 32px; text-align: center; font-weight: 400; border-radius: 7px; position: relative; cursor: pointer; -webkit-user-select: none; user-select: none; }
+.pat-show b::after { content: ""; position: absolute; inset: -7px 0 -5px; }
+.pat-show.long { line-height: 40px; }      /* 2行になるときは行の間をあけ、上下の字を押し違えないようにする */
+.pat-show.long b::after { inset: 0; }
+.pat-show b.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.pat-show b.ins::before { content: ""; position: absolute; left: -2px; top: 1px; bottom: 1px; width: 4px; border-radius: 2px; background: var(--accent); }
+.pat-show small { font-family: -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1; color: var(--muted); margin-left: 6px; white-space: nowrap; }
 
 /* 指摘の一覧 */
 .filter { display: flex; gap: 6px; padding: 2px 0 8px; }

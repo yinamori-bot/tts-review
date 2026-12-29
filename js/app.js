@@ -1009,13 +1009,40 @@ $('s-gapat')?.addEventListener('click', e => {
 });
 document.querySelectorAll('#s-kinds button').forEach(b => b.onclick = () => { draft.kind = draft.kind === b.dataset.k ? '' : b.dataset.k; renderKind(); renderSame(); });
 document.querySelectorAll('#s-gap button').forEach(b => b.onclick = () => { draft.gap = draft.gap === b.dataset.g ? '' : b.dataset.g; renderKind(); });
-function renderPat() { $('s-pat').textContent = draft.pattern ? draft.pattern.replace(/\./g, '＊').split('').join(' ') + `（${draft.pattern.length}字）` : '（未入力）'; renderSame(); }
-$('p-u').onclick = () => { draft.pattern += 'U'; renderPat(); };
-$('p-d').onclick = () => { draft.pattern += 'D'; renderPat(); };
+// 型は1字ずつ押せる（2026-12-29）。途中の字を押すと選ばれ（draft.psel）、次に押した 高 U・低 D・＊ がその字に置きかわる。⌫ ならその字だけ消える。
+// ins は「この前に足す」を押したあと: 次の字は置きかえずに、その前に入る。どれも1字直したら選びを外し、また末尾に続けて入れられるようにする
+const PAT_DRAW = { pattern: () => renderPat(), heardPattern: () => renderHPat() };
+function drawPat(id, field, n) {
+  const p = draft[field] || '', s = draft.psel?.f === field ? draft.psel : null;
+  $(id).classList.toggle('long', p.length > 9);      // 2行に折り返す長さ
+  $(id).innerHTML = p ? [...p].map((c, k) => `<b data-k="${k}" role="button" class="${s?.k === k ? (s.ins ? 'ins' : 'on') : ''}">${c === '.' ? '＊' : esc(c)}</b>`).join('') + `<small>${n}字</small>` : '（未入力）';
+}
+function patPut(field, c) {
+  const p = draft[field] || '', s = draft.psel?.f === field ? draft.psel : null;
+  draft[field] = s ? p.slice(0, s.k) + c + p.slice(s.ins ? s.k : s.k + 1) : p + c;
+  draft.psel = null; PAT_DRAW[field]();
+}
+function patDel(field) {
+  const p = draft[field] || '', s = draft.psel?.f === field ? draft.psel : null;
+  if (!s) draft[field] = p.slice(0, -1);
+  else if (!s.ins) draft[field] = p.slice(0, s.k) + p.slice(s.k + 1);      // 足す途中なら、足すのをやめるだけ
+  draft.psel = null; PAT_DRAW[field]();
+}
+function patSet(field, p) { draft[field] = p; draft.psel = null; PAT_DRAW[field](); }
+for (const [id, field] of [['s-pat', 'pattern'], ['s-hpat', 'heardPattern']])
+  $(id).addEventListener('click', e => {
+    const b = e.target.closest('b[data-k]'); if (!b || !draft) return;
+    const k = +b.dataset.k, s = draft.psel, had = s && s.f !== field && s.f;
+    draft.psel = s?.f === field && s.k === k ? null : { f: field, k };     // もう一度押すと外す
+    PAT_DRAW[field](); if (had) PAT_DRAW[had]();
+  });
+function renderPat() { drawPat('s-pat', 'pattern', draft.pattern.length); renderSame(); }
+$('p-u').onclick = () => patPut('pattern', 'U');
+$('p-d').onclick = () => patPut('pattern', 'D');
 // 高くても低くてもよい字（例: 「方法で」の「ほ」）。Mac には . として渡る（accent.py の「問わない拍」）
-$('p-x').onclick = () => { draft.pattern += '.'; renderPat(); };
-$('p-bs').onclick = () => { draft.pattern = draft.pattern.slice(0, -1); renderPat(); };
-$('p-clr').onclick = () => { draft.pattern = ''; renderPat(); };
+$('p-x').onclick = () => patPut('pattern', '.');
+$('p-bs').onclick = () => patDel('pattern');
+$('p-clr').onclick = () => patSet('pattern', '');
 // 型の候補（2026-12-27）: 押すと型がまるごと入る。前に同じ語へ入れた型（ほかの講も）を先に、1字でも押してあれば、
 // その続きになる型をよく使う順に。第1〜6講では、前にもあった語の 87% が前と同じ型だった
 const bare = t => t.replace(/^[、。「」『』（）\s]+|[、。「」『』（）\s]+$/g, '');
@@ -1041,20 +1068,30 @@ function renderSug() {
   if (!draft) return;
   for (const [id, field] of [['s-pat-sug', 'pattern'], ['s-hpat-sug', 'heardPattern']]) {
     const el = $(id); if (!el) continue;      // 古い index.html が残っている間（更新の途中）
+    const s = draft.psel?.f === field ? draft.psel : null;
+    if (s) {      // 途中の字を選んでいる間は、候補の代わりに、いま何が起きるかを出す（段の高さは変わらない）
+      el.innerHTML = s.ins ? `<span class="small"><b>${s.k + 1}字目の前</b>に足す字を押してください</span><button data-ins="0">やめる</button>`
+        : `<span class="small"><b>${s.k + 1}字目</b>を 高・低 で置きかえ</span><button data-ins="1">この前に足す</button>`;
+      el.scrollLeft = 0; continue;
+    }
     const l = draft.kind === '抑揚' ? patSug(field) : [];
     el.innerHTML = l.length ? l.map(x => `<button data-p="${x.p}" class="${x.same ? 'same' : ''}">${x.same ? '<small>前と同じ語</small>' : ''}${x.p.replace(/\./g, '＊')}<small>${x.p.length}字</small></button>`).join('')
       : `<span class="muted small">${draft[field] ? '続きの候補はありません' : '1字押すと、よく使う型がここに出ます'}</span>`;
     el.scrollLeft = 0;
   }
 }
-for (const [id, field, draw] of [['s-pat-sug', 'pattern', () => renderPat()], ['s-hpat-sug', 'heardPattern', () => renderHPat()]])
-  $(id)?.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b && draft) { draft[field] = b.dataset.p; draw(); } });
+for (const [id, field] of [['s-pat-sug', 'pattern'], ['s-hpat-sug', 'heardPattern']])
+  $(id)?.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !draft) return;
+    if (b.dataset.p) patSet(field, b.dataset.p);
+    else if (b.dataset.ins && draft.psel) { draft.psel = b.dataset.ins === '1' ? { ...draft.psel, ins: true } : null; PAT_DRAW[field](); }
+  });
 // いまの聞こえ方も同じ U/D ボタンで入れる（前は文字入力だった）
-function renderHPat() { const h = draft.heardPattern; $('s-hpat').textContent = h ? h.split('').join(' ') + `（${h.replace(/[^UD]/g, '').length}字）` : '（未入力）'; renderSug(); }
-$('hp-u').onclick = () => { draft.heardPattern += 'U'; renderHPat(); };
-$('hp-d').onclick = () => { draft.heardPattern += 'D'; renderHPat(); };
-$('hp-bs').onclick = () => { draft.heardPattern = draft.heardPattern.slice(0, -1); renderHPat(); };
-$('hp-clr').onclick = () => { draft.heardPattern = ''; renderHPat(); };
+function renderHPat() { drawPat('s-hpat', 'heardPattern', draft.heardPattern.replace(/[^UD]/g, '').length); renderSug(); }
+$('hp-u').onclick = () => patPut('heardPattern', 'U');
+$('hp-d').onclick = () => patPut('heardPattern', 'D');
+$('hp-bs').onclick = () => patDel('heardPattern');
+$('hp-clr').onclick = () => patSet('heardPattern', '');
 
 $('s-cancel').onclick = closeSheet;
 $('sheet-bg').onclick = closeSheet;
