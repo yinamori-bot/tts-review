@@ -872,7 +872,6 @@ function openSheet(base) {
     : draft.origOf ? `元の音（いまの講の音）で指摘します。${draft.id ? '' : '保存すると、一括の確認のこの文は「元のまま」を採用にします。'}` : '';
   renderSheetUnit(); renderKind(); renderPat(); renderHPat(); renderSame();
   if ($('s-how')) $('s-how').open = false;
-  if ($('s-heard-box')) $('s-heard-box').open = !!draft.heardPattern;     // 任意なので畳んでおく。入れてあれば開く
   $('sheet').hidden = false; $('sheet-bg').hidden = false;
   $('sheet').querySelector('.sheet-body').scrollTop = 0;
 }
@@ -1011,7 +1010,8 @@ document.querySelectorAll('#s-kinds button').forEach(b => b.onclick = () => { dr
 document.querySelectorAll('#s-gap button').forEach(b => b.onclick = () => { draft.gap = draft.gap === b.dataset.g ? '' : b.dataset.g; renderKind(); });
 // 型は1字ずつ押せる（2026-12-29）。途中の字を押すと選ばれ（draft.psel）、次に押した 高 U・低 D・＊ がその字に置きかわる。⌫ ならその字だけ消える。
 // ins は「この前に足す」を押したあと: 次の字は置きかえずに、その前に入る。どれも1字直したら選びを外し、また末尾に続けて入れられるようにする
-const PAT_DRAW = { pattern: () => renderPat(), heardPattern: () => renderHPat() };
+// 選びは2つの欄（聞こえ方・正しい型）で1つだけ。片方に入れたらもう片方の色も外れるよう、いつも両方を描き直す
+const drawPats = () => { renderPat(); renderHPat(); };
 function drawPat(id, field, n) {
   const p = draft[field] || '', s = draft.psel?.f === field ? draft.psel : null;
   $(id).classList.toggle('long', p.length > 9);      // 2行に折り返す長さ
@@ -1020,21 +1020,21 @@ function drawPat(id, field, n) {
 function patPut(field, c) {
   const p = draft[field] || '', s = draft.psel?.f === field ? draft.psel : null;
   draft[field] = s ? p.slice(0, s.k) + c + p.slice(s.ins ? s.k : s.k + 1) : p + c;
-  draft.psel = null; PAT_DRAW[field]();
+  draft.psel = null; drawPats();
 }
 function patDel(field) {
   const p = draft[field] || '', s = draft.psel?.f === field ? draft.psel : null;
   if (!s) draft[field] = p.slice(0, -1);
   else if (!s.ins) draft[field] = p.slice(0, s.k) + p.slice(s.k + 1);      // 足す途中なら、足すのをやめるだけ
-  draft.psel = null; PAT_DRAW[field]();
+  draft.psel = null; drawPats();
 }
-function patSet(field, p) { draft[field] = p; draft.psel = null; PAT_DRAW[field](); }
+function patSet(field, p) { draft[field] = p; draft.psel = null; drawPats(); }
 for (const [id, field] of [['s-pat', 'pattern'], ['s-hpat', 'heardPattern']])
   $(id).addEventListener('click', e => {
     const b = e.target.closest('b[data-k]'); if (!b || !draft) return;
-    const k = +b.dataset.k, s = draft.psel, had = s && s.f !== field && s.f;
+    const k = +b.dataset.k, s = draft.psel;
     draft.psel = s?.f === field && s.k === k ? null : { f: field, k };     // もう一度押すと外す
-    PAT_DRAW[field](); if (had) PAT_DRAW[had]();
+    drawPats();
   });
 function renderPat() { drawPat('s-pat', 'pattern', draft.pattern.length); renderSame(); }
 $('p-u').onclick = () => patPut('pattern', 'U');
@@ -1084,7 +1084,7 @@ for (const [id, field] of [['s-pat-sug', 'pattern'], ['s-hpat-sug', 'heardPatter
   $(id)?.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !draft) return;
     if (b.dataset.p) patSet(field, b.dataset.p);
-    else if (b.dataset.ins && draft.psel) { draft.psel = b.dataset.ins === '1' ? { ...draft.psel, ins: true } : null; PAT_DRAW[field](); }
+    else if (b.dataset.ins && draft.psel) { draft.psel = b.dataset.ins === '1' ? { ...draft.psel, ins: true } : null; drawPats(); }
   });
 // いまの聞こえ方も同じ U/D ボタンで入れる（前は文字入力だった）
 function renderHPat() { drawPat('s-hpat', 'heardPattern', draft.heardPattern.replace(/[^UD]/g, '').length); renderSug(); }

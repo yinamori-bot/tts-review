@@ -205,6 +205,8 @@ details.skipped-box summary { cursor: pointer; padding: 8px 0; }
 .sugs button small { font-family: -apple-system, system-ui, sans-serif; font-size: 11px; letter-spacing: 0; opacity: .75; margin-left: 5px; }
 .sugs button.same small:first-child { margin: 0 6px 0 0; }
 .fold summary { cursor: pointer; padding: 8px 0; }
+/* 抑揚は、上が「いまの音の聞こえ方」・下が「正しい型」。同じボタンが2段並ぶので、線で分ける */
+.pat-next { margin: 8px -12px 0; padding: 10px 12px 0; border-top: 1px solid var(--border); }
 .pat-show { display: block; font-family: ui-monospace, Menlo, monospace; font-size: 22px; line-height: 30px; }
 /* 型の1字ずつ。見た目の行の高さは変えずに、押せる所だけ上下に広げる（::after） */
 .pat-show b { display: inline-block; vertical-align: top; min-width: 32px; text-align: center; font-weight: 400; border-radius: 7px; position: relative; cursor: pointer; -webkit-user-select: none; user-select: none; }
