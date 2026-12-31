@@ -65,9 +65,7 @@
       <label class="field">指摘ボタンを押したとき、何秒前の箇所を指すか
         <select id="set-delay"><option value="0">0秒</option><option value="0.5">0.5秒</option><option value="1">1秒</option><option value="1.5">1.5秒</option><option value="2">2秒</option></select>
       </label>
-      <label class="field">戻る・進むの秒数
-        <select id="set-skip"><option value="3">3秒</option><option value="5">5秒</option><option value="10">10秒</option></select>
-      </label>
+      <select id="set-skip" hidden></select><!-- v52 の app.js と混ざっても落ちないように残す。次の版で消す -->
       <label class="field">表示
         <select id="set-theme"><option value="">端末に合わせる</option><option value="light">明るい</option><option value="dark">暗い</option></select>
       </label>
@@ -102,12 +100,13 @@
     <span id="t-now">0:00</span>
     <input id="seek" type="range" min="0" max="1000" value="0" aria-label="再生位置">
     <span id="t-dur">0:00</span>
+    <button id="one" class="one-btn" aria-pressed="false">1文ずつ</button>
   </div>
   <div class="controls">
     <button id="rate" class="small-btn" aria-label="速さ">1.0×</button>
-    <button id="rew" class="ctl" aria-label="戻る">↺<small>5</small></button>
+    <button id="rew" class="ctl" aria-label="1文戻る"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2.6v14H5zM20 5v14L9 12z"/></svg><small>1文</small></button>
     <button id="play" class="ctl play" aria-label="再生">▶</button>
-    <button id="fwd" class="ctl" aria-label="進む">↻<small>5</small></button>
+    <button id="fwd" class="ctl" aria-label="1文進む"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.4 5H19v14h-2.6zM4 5v14l11-7z"/></svg><small>1文</small></button>
     <button id="flag" class="flag">⚑ 指摘</button>
   </div>
   <button id="follow" class="follow" hidden>現在地へ</button>

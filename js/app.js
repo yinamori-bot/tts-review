@@ -15,7 +15,7 @@ function toast(msg, ms = 2600) {
 const STAGE = { new: '未送付', sent: 'Macの返事待ち', answered: '返事あり', done: '済み' };
 const STAGE_RANK = { new: 4, answered: 3, sent: 2, done: 1 };
 
-const settings = Object.assign({ delay: 1, skip: 5, theme: '', rate: 1 }, db.load('settings', {}));
+const settings = Object.assign({ delay: 1, theme: '', rate: 1, one: false }, db.load('settings', {}));
 function saveSettings() { db.save('settings', settings); }
 function applyTheme() { if (settings.theme) document.documentElement.dataset.theme = settings.theme; else delete document.documentElement.dataset.theme; }
 applyTheme();
@@ -318,13 +318,9 @@ let pgResize;
 window.addEventListener('resize', () => { clearTimeout(pgResize); pgResize = setTimeout(() => { if (pgData && !$('v-home').hidden) { drawLine(); drawDay(); } }, 150); });
 
 $('set-delay').value = String(settings.delay);
-$('set-skip').value = String(settings.skip);
 $('set-theme').value = settings.theme;
 $('set-delay').onchange = e => { settings.delay = +e.target.value; saveSettings(); };
-$('set-skip').onchange = e => { settings.skip = +e.target.value; saveSettings(); setSkipLabels(); };
 $('set-theme').onchange = e => { settings.theme = e.target.value; saveSettings(); applyTheme(); };
-function setSkipLabels() { $('rew').querySelector('small').textContent = settings.skip; $('fwd').querySelector('small').textContent = settings.skip; }
-setSkipLabels();
 
 // ---------------------------------------------------------------- 取り込み
 $('import').onchange = async e => {
@@ -664,7 +660,9 @@ $('follow').onclick = () => { manualScrollAt = 0; $('follow').hidden = true; scr
 
 // iPhone の Safari は、音を読み込む前の位置合わせを黙って無視する。読み込んでから合わせる。
 let pendingSeek = null;
+const nowAt = () => pendingSeek ?? audio.currentTime;
 function seekTo(t) {
+  oneK = unitAhead(t);
   if (audio.readyState >= 1) { audio.currentTime = t; return; }
   pendingSeek = t;
   if (audio.networkState === 0 || audio.networkState === 3) audio.load();
@@ -672,6 +670,18 @@ function seekTo(t) {
 audio.addEventListener('loadedmetadata', () => {
   if (pendingSeek != null) { audio.currentTime = pendingSeek; pendingSeek = null; updateTime(); }
 });
+// 「1文ずつ」（2026-12-31）: いま鳴らしている文（oneK）の終わりで止める。止まる所は次の文の手前なので、色はその文に付いたまま（印・指摘もその文に付く）
+let oneK = 0;
+const endOf = k => { const u = ch.units[k], next = ch.units[k + 1]; return next ? Math.min(u.t1 + 0.15, next.t0 - 0.02) : Infinity; };   // 最後の文は音の終わりまで
+const isOver = (t, k) => t >= endOf(k) - 0.05;
+const unitAhead = t => { const k = findUnit(t); return isOver(t, k) ? k + 1 : k; };     // ここから鳴らすと聞こえる文。文の終わり（止まった所）なら次の文
+function oneStop() {
+  const t = audio.currentTime, u = ch.units[oneK];
+  if (!u || t < u.t0 - 0.3 || t > endOf(oneK) + 3) oneK = unitAhead(t);     // 位置がほかへ動いていた: いまの文に合わせ直す
+  if (t < endOf(oneK)) return;
+  halt(audio);
+  if (t >= ch.units[oneK + 1].t0) audio.currentTime = endOf(oneK);          // 裏では見張りが粗く、次の文に少し入ることがある
+}
 function tick() {
   if (ch && audio.src) {
     // iPhone は、読み込み中の位置合わせを無視して講の頭から鳴らすことがある。範囲の外なら音を消して合わせ直す
@@ -679,6 +689,7 @@ function tick() {
       audio.muted = true; try { audio.currentTime = seg.start; } catch {}
     } else if (seg && audio.muted && !audio.seeking) audio.muted = false;
     if (seg && audio.currentTime >= seg.end && audio.currentTime <= seg.end + 1) { const then = seg.then; seg = null; audio.muted = false; halt(audio); then?.(); }
+    if (settings.one && !seg && !audio.paused && !audio.seeking && pendingSeek == null) oneStop();
     setCur(findUnit(audio.currentTime));
     updateTime();
   }
@@ -702,10 +713,33 @@ audio.addEventListener('ended', () => { $('play').textContent = '▶'; });
 function stopSeg() { seg = null; audio.muted = false; }
 $('play').onclick = () => {
   halt(altAudio);
-  if (audio.paused) { stopSeg(); askMain(); } else halt(audio);
+  if (audio.paused) goMain(); else halt(audio);
 };
-$('rew').onclick = () => { stopSeg(); seekTo(Math.max(0, audio.currentTime - settings.skip)); manualScrollAt = 0; updateTime(); setCur(findUnit(audio.currentTime)); };
-$('fwd').onclick = () => { stopSeg(); seekTo(Math.min(audio.duration || 1e9, audio.currentTime + settings.skip)); manualScrollAt = 0; updateTime(); setCur(findUnit(audio.currentTime)); };
+// 続きを鳴らす。「1文ずつ」で文の終わりに止まっているなら次の文を。長い間は飛ばす（位置合わせに 0.2 秒ほどかかるので、短い間はそのまま鳴らす）
+function goMain() {
+  stopSeg();
+  const t = nowAt();
+  if (settings.one) { oneK = unitAhead(t); if (ch.units[oneK].t0 - t > 0.4) jumpTo(oneK); }
+  askMain();
+}
+// 1文戻る・進む（5秒の戻る・進むをやめて、2026-12-31）。戻るは、文の途中（1秒より先）や終わりで止まった所ならまずその文の頭へ、頭の近くなら前の文へ
+function stepUnit(d) {
+  if (!ch) return;
+  const t = nowAt(), k = findUnit(t);
+  const to = d > 0 ? k + 1 : t - ch.units[k].t0 > 1 || isOver(t, k) ? k : Math.max(0, k - 1);
+  if (to >= ch.units.length) return;
+  jumpTo(to);
+  if (settings.one && audio.paused) askMain();      // 「1文ずつ」では、押したらその文を鳴らす（聞き直すのに2回押さなくてよい）
+}
+$('rew').onclick = () => stepUnit(-1);
+$('fwd').onclick = () => stepUnit(1);
+function showOne() { const b = $('one'); if (!b) return; b.classList.toggle('on', !!settings.one); b.setAttribute('aria-pressed', !!settings.one); }
+showOne();
+if ($('one')) $('one').onclick = () => {
+  settings.one = !settings.one; saveSettings(); showOne();
+  if (ch) oneK = unitAhead(nowAt());       // 鳴らしている途中で入れたら、いまの文の終わりで止まる
+  toast(settings.one ? '1文ずつ：1文鳴らすと止まります。▶ で次の文' : '続けて再生します');
+};
 const RATES = [0.8, 0.9, 1, 1.1, 1.25, 1.5];
 function showRate() { $('rate').textContent = (settings.rate === 1 ? '1.0' : String(settings.rate)) + '×'; }
 showRate();
@@ -837,10 +871,10 @@ altAudio.addEventListener('error', () => healAlt());
 function setMediaSession() {
   if (!('mediaSession' in navigator)) return;
   navigator.mediaSession.metadata = new MediaMetadata({ title: ch.title, artist: ch.artist || '', album: ch.album || '' });
-  navigator.mediaSession.setActionHandler('play', askMain);
+  navigator.mediaSession.setActionHandler('play', () => seg ? askMain() : goMain());
   navigator.mediaSession.setActionHandler('pause', () => halt(audio));
-  navigator.mediaSession.setActionHandler('seekbackward', () => $('rew').click());
-  navigator.mediaSession.setActionHandler('seekforward', () => $('fwd').click());
+  navigator.mediaSession.setActionHandler('previoustrack', () => stepUnit(-1));
+  navigator.mediaSession.setActionHandler('nexttrack', () => stepUnit(1));
 }
 
 // ---------------------------------------------------------------- 指摘の入力

@@ -148,10 +148,14 @@ p { margin: 6px 0; }
 /* 再生バー */
 .player { flex: none; position: relative; z-index: 20; background: var(--surface); border-top: 1px solid var(--border); padding: 6px 12px calc(env(safe-area-inset-bottom) + 8px); }
 .seek { max-width: 760px; margin: 0 auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.seek input { flex: 1; accent-color: var(--accent); }
+.seek input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .controls { max-width: 760px; margin: 4px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .ctl { width: 54px; height: 54px; border-radius: 50%; font-size: 22px; padding: 0; position: relative; }
-.ctl small { position: absolute; font-size: 10px; bottom: 8px; left: 0; right: 0; }
+.ctl small { position: absolute; font-size: 10px; bottom: 7px; left: 0; right: 0; }
+.ctl svg { display: block; width: 22px; height: 22px; margin: -9px auto 0; fill: currentColor; }
+.one-btn { flex: none; position: relative; padding: 5px 10px; font-size: 13px; line-height: 18px; border-radius: 999px; white-space: nowrap; }
+.one-btn::after { content: ""; position: absolute; inset: -7px -8px -4px; }      /* 見た目より広く押せるように */
+.one-btn.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 .ctl.play { width: 64px; height: 64px; background: var(--accent); color: var(--accent-text); border: 0; font-size: 26px; }
 .flag { background: var(--flag); color: var(--flag-text); border: 0; font-weight: 700; height: 54px; padding: 0 16px; border-radius: 14px; font-size: 17px; }
 .follow { position: absolute; right: 12px; top: -44px; border-radius: 999px; background: var(--accent); color: var(--accent-text); border: 0; padding: 6px 14px; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
