@@ -32,6 +32,7 @@
   "spotScale": 4,                       // verdicts[].spots が ◎○△× の四段（無ければ前の版の ok=良い／ng=だめ）
   "chapter": { "id": "…", "title": "…", "audioId": "…", "passed": false },
   "settings": { "delay": 1 },
+  "playLog": ["2027-01-01 12:23:04 進まない 本文 722.8秒 鳴 r4n1"],   // あれば。うまく鳴らなかったときの記録（新しい80件）。指摘とは関係ない。Mac は読まなくてよい
   "sentenceSpots": [{ "unit": 31, "spots": [            // 片づいていない指摘の文の「指摘箇所」（アプリが並べる順＝文の順）
     { "issue": "指摘のid", "also": ["同じ所の古い指摘のid"], "s": 12, "e": 14, "text": "徴候的", "kind": "抑揚",
       "foreign": false }                                  // foreign: ほかの文の指摘（一括の確認で当てた語）

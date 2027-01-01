@@ -508,12 +508,13 @@ async function openChapter(id, keepView = false) {
       audio.src = audioURL;
       audio.playbackRate = settings.rate;
       const pos = db.load('pos:' + id, 0);
-      pendingSeek = pos;
+      pendingSeek = lastT = pos;
+      mainBlob = a.blob; worn = false; lastRange = null;
       audio.addEventListener('loadedmetadata', () => { audio.playbackRate = settings.rate; }, { once: true });
       $('player').hidden = false; document.body.classList.add('has-player');
       setMediaSession();
     } else {
-      audio.removeAttribute('src');
+      audio.removeAttribute('src'); mainBlob = null; lastT = 0;
       $('player').hidden = true; document.body.classList.remove('has-player');
       toast('この講の音がまだありません。.m4a を取り込んでください', 4000);
     }
@@ -660,15 +661,17 @@ $('follow').onclick = () => { manualScrollAt = 0; $('follow').hidden = true; scr
 
 // iPhone の Safari は、音を読み込む前の位置合わせを黙って無視する。読み込んでから合わせる。
 let pendingSeek = null;
-const nowAt = () => pendingSeek ?? audio.currentTime;
+let lastT = 0;             // 最後に分かっていた位置。iPhone が裏で音の読み込みを捨てると currentTime は 0 に戻る
+const nowAt = () => pendingSeek ?? (audio.readyState >= 1 ? audio.currentTime : lastT);
 function seekTo(t) {
-  oneK = unitAhead(t);
+  oneK = unitAhead(t); lastT = t;
   if (audio.readyState >= 1) { audio.currentTime = t; return; }
   pendingSeek = t;
   if (audio.networkState === 0 || audio.networkState === 3) audio.load();
 }
 audio.addEventListener('loadedmetadata', () => {
   if (pendingSeek != null) { audio.currentTime = pendingSeek; pendingSeek = null; updateTime(); }
+  else if (lastT > 1 && audio.currentTime < 0.5) audio.currentTime = lastT;    // iPhone が自分で読み直して、頭から始まったとき
 });
 // 「1文ずつ」（2026-12-31）: いま鳴らしている文（oneK）の終わりで止める。止まる所は次の文の手前なので、色はその文に付いたまま（印・指摘もその文に付く）
 let oneK = 0;
@@ -690,7 +693,8 @@ function tick() {
     } else if (seg && audio.muted && !audio.seeking) audio.muted = false;
     if (seg && audio.currentTime >= seg.end && audio.currentTime <= seg.end + 1) { const then = seg.then; seg = null; audio.muted = false; halt(audio); then?.(); }
     if (settings.one && !seg && !audio.paused && !audio.seeking && pendingSeek == null) oneStop();
-    setCur(findUnit(audio.currentTime));
+    if (pendingSeek == null && audio.readyState >= 1) lastT = audio.currentTime;
+    setCur(findUnit(nowAt()));
     updateTime();
   }
   if (!audio.paused) requestAnimationFrame(tick);
@@ -698,13 +702,13 @@ function tick() {
 let lastPosSave = 0;
 function updateTime() {
   const d = audio.duration || ch?.duration || 0;
-  $('t-now').textContent = fmt(pendingSeek ?? audio.currentTime);
+  $('t-now').textContent = fmt(nowAt());
   $('t-dur').textContent = fmt(d);
-  if (!seeking) $('seek').value = d ? Math.round(audio.currentTime / d * 1000) : 0;
+  if (!seeking) $('seek').value = d ? Math.round(nowAt() / d * 1000) : 0;
   if (Date.now() - lastPosSave > 3000) savePos();
 }
 // 読み込み前（音を入れ直した直後など）は currentTime が 0 なので、合わせる予定の位置を覚える
-function savePos() { if (ch && audio.src && !seg) { db.save('pos:' + ch.id, pendingSeek ?? audio.currentTime); lastPosSave = Date.now(); } }
+function savePos() { if (ch && audio.src && !seg) { db.save('pos:' + ch.id, nowAt()); lastPosSave = Date.now(); } }
 audio.addEventListener('play', () => { $('play').textContent = '❚❚'; requestAnimationFrame(tick); });
 audio.addEventListener('pause', () => { $('play').textContent = '▶'; $('follow').hidden = true; savePos(); updateTime(); });
 audio.addEventListener('timeupdate', () => { if (document.hidden) tick(); });
@@ -762,10 +766,24 @@ $('seek').addEventListener('change', e => {
 });
 
 // ある範囲だけ鳴らす（文を聞く・元の音）
+// 本文を鳴らしたあとは、押しても音が出ないことが多い（2027-01-01）。案の音は、押すたびに読み込み直していて、そうならない。
+// こちらも、本文を鳴らしたあとと、同じ文をすぐまた押したとき（＝聞こえなかったのかもしれない）は、読み込み直した音で鳴らす。
+// 押した操作の中で済ませる（IndexedDB を待つと、iPhone が「押していない」と見て鳴らさないことがある）
+let mainBlob = null, worn = false, lastRange = null;
+function freshMain(t) {
+  const old = audioURL;
+  audioURL = URL.createObjectURL(mainBlob);
+  pendingSeek = lastT = t; oneK = unitAhead(t); worn = false;
+  audio.src = audioURL; audio.playbackRate = settings.rate;
+  if (old) URL.revokeObjectURL(old);
+}
 function playRange(t0, t1, then) {
   halt(altAudio);
-  const start = Math.max(0, t0 - 0.05);
-  seekTo(start);
+  const start = Math.max(0, t0 - 0.05), now = Date.now();
+  const again = lastRange?.start === start && now - lastRange.at < 15000;
+  if (again) plog(`同じ文をまた押した ${fmt(start)} ${stateOf(audio)}`);
+  if (mainBlob && (worn || again || audio.error || audio.ended)) freshMain(start); else seekTo(start);
+  lastRange = { start, at: now };
   seg = { start, end: t1 + 0.15, then };
   askMain();
 }
@@ -781,7 +799,7 @@ function playAlt(a, btn, again = false) {
   altCur = { a, btn };
   if (!again) { wantAlt = Date.now(); altBad = ''; altHealAt = 0; }     // 押すたびに、前の失敗は忘れて試し直す
   altAudio.play().catch(e => { if (e?.name === 'NotSupportedError') healAlt(url); else if (e?.name === 'NotAllowedError') giveUp(altAudio, AGAIN); });
-  watch(altAudio, healAlt);
+  watch(altAudio, healAlt, Date.now() - altHealAt < 5000 ? 3000 : 1500);
 }
 
 // iPhone は、アプリを裏に回すと、IndexedDB から出した音（Blob）を読めなくすることがある。そうなると
@@ -792,36 +810,41 @@ let wantMain = 0, wantAlt = 0, altCur = null, mainHealAt = 0, altHealAt = 0, hid
 const justAsked = t => Date.now() - t < 8000;
 const AGAIN = '音を読み込み直しました。もう一度押してください';    // 出し直したあと、iPhone が押した操作の外では鳴らさないとき
 const NOAUDIO = '音が読めません。もう一度押しても鳴らなければ、アプリを閉じて開き直してください';
+// うまく鳴らなかったときだけ、そのときの様子を覚えておく（新しい80件。「Macに渡す」のファイルに入る）。実機でしか起きないことを調べるため
+function plog(s) { db.save('plog', [...db.load('plog', []), `${new Date().toLocaleString('sv')} ${s}`].slice(-80)); }
+const stateOf = el => `${el === audio ? '本文' : '案'} ${el.currentTime.toFixed(1)}秒 ${el.paused ? '止' : '鳴'}${el.ended ? '・終' : ''}${el.muted ? '・消音' : ''}${el.seeking ? '・合わせ中' : ''} r${el.readyState}n${el.networkState}${el.error ? 'e' + el.error.code : ''}`;
 const offBtns = () => document.querySelectorAll('.playing-btn').forEach(b => b.classList.remove('playing-btn'));
 
 // 押したあと、音が本当に進んでいるかを見張る。iPhone では、失敗の知らせが何も来ないまま鳴らないことがある（2026-12-26）。
-// 進まなければ、読めなかったのと同じに扱って出し直す。こちらから止めるときは halt で、見張りごと止める
+// 進まなければ、読めなかったのと同じに扱って出し直す。こちらから止めるときは halt で、見張りごと止める。
+// 講の最後まで鳴り終わった瞬間に押すと、終わりの後始末が押した再生を止める（2027-01-01）。鳴り終わりでも、進んでいなければ出し直す
 const watching = new Map();
-function watch(el, heal) {
+function watch(el, heal, wait = 1500) {          // wait: 止まったままと見なすまで。出し直したあとは長めに待つ
   clearInterval(watching.get(el));
   const from = performance.now(); let last = el.currentTime, at = from;
   const id = setInterval(() => {
     const now = performance.now(), ms = now - from, d = el.currentTime - last, most = (now - at) / 1000 * 2 + 0.2;   // most より大きく動いたのは位置合わせで、鳴ったのではない
     last = el.currentTime; at = now;
-    if (document.hidden || el.ended || (!el.paused && !el.muted && d > 0 && d < most)) clearInterval(id);
-    else if (ms > 3000 || (ms > 1200 && el.paused)) { clearInterval(id); heal(); }
+    if (document.hidden || (!el.paused && !el.muted && d > 0 && d < most)) clearInterval(id);
+    else if (ms > wait || (ms > 400 && el.paused)) { clearInterval(id); plog(`進まない ${stateOf(el)}`); heal(); }
   }, 200);
   watching.set(el, id);
 }
 function halt(el) { clearInterval(watching.get(el)); if (el === audio) wantMain = 0; else wantAlt = 0; el.pause(); }
 // 読めないと分かったときだけ止める。始まりが遅いだけなら（音の装置が起きるのを待っているなど）、知らせて待つ
 const failed = (el, msg) => el.error ? giveUp(el, msg) : toast(msg, 6000);
-function giveUp(el, msg) { halt(el); if (el === audio) stopSeg(); offBtns(); toast(msg, 6000); }
+function giveUp(el, msg) { plog(`鳴らせない ${stateOf(el)}`); halt(el); if (el === audio) stopSeg(); offBtns(); toast(msg, 6000); }
 
 function askMain() {          // 押して鳴らす。押すたびに、前の失敗は忘れて試し直す
   if (!audioURL) { giveUp(audio, 'この講の音がまだありません。.m4a を取り込んでください'); return; }
   wantMain = Date.now(); mainBad = ''; mainHealAt = 0;
+  if (!seg) worn = true;      // 本文を鳴らした（▶・1文戻る・進む）
   playMain();
 }
 function playMain() {
   const src = audio.src;
   audio.play().catch(e => { if (e?.name === 'NotSupportedError') healMain(src); else if (e?.name === 'NotAllowedError') giveUp(audio, AGAIN); });
-  watch(audio, healMain);
+  watch(audio, healMain, Date.now() - mainHealAt < 5000 ? 3000 : 1500);
 }
 async function reloadMain(play) {
   if (!ch) return;
@@ -829,17 +852,18 @@ async function reloadMain(play) {
   const a = await Promise.race([db.get('audio', id).catch(() => null), new Promise(r => setTimeout(r, 4000))]);
   if (ch?.id !== id || wantMain !== asked || (!play && !audio.paused)) return;    // 読み直している間に押された・止められた: それを打ち切らない
   if (!a) { if (play) giveUp(audio, NOAUDIO); return; }
-  const t = pendingSeek ?? (seg ? seg.start : (audio.currentTime || db.load('pos:' + id, 0)));
+  const t = pendingSeek ?? (seg ? seg.start : (nowAt() || lastT || db.load('pos:' + id, 0)));
   if (!play) { stopSeg(); offBtns(); }
   if (audioURL) URL.revokeObjectURL(audioURL);
-  audioURL = URL.createObjectURL(a.blob);
-  pendingSeek = t;
+  audioURL = URL.createObjectURL(a.blob); mainBlob = a.blob; worn = false;
+  pendingSeek = lastT = t;
   audio.src = audioURL; audio.playbackRate = settings.rate;
   if (play) playMain(); else updateTime();
 }
 function healMain(src = audio.src) {
   if (!ch || !src || src !== audio.src || src === mainBad) return;   // もう出し直した・同じ失敗
   mainBad = src;
+  if (audio.error) plog(`読めない ${stateOf(audio)}`);
   if (Date.now() - mainHealAt < 5000) {          // 出し直しても読めない
     if (justAsked(wantMain)) failed(audio, NOAUDIO);
     return;
@@ -885,7 +909,7 @@ $('flag').onclick = () => {
   if (!ch) return;
   const wasPlaying = !audio.paused;
   halt(audio); stopSeg();
-  const now = pendingSeek ?? audio.currentTime;
+  const now = nowAt();
   const t = Math.max(0, now - (wasPlaying ? settings.delay : 0));
   openSheet({ unit: findUnit(t), at: now });
 };
@@ -1779,6 +1803,7 @@ $('send').onclick = async () => {
     spotScale: 4,     // verdicts[].spots の値は good|ok|close|reject（◎○△×）。無ければ前の版の ok=良い／ng=だめ
     chapter: { id: ch.id, title: ch.title, audioId: ch.audioId, passed: !!ch.passed },
     settings: { delay: settings.delay },
+    ...(db.load('plog', []).length ? { playLog: db.load('plog', []) } : {}),
     sentenceSpots: Object.entries(spotUnits).filter(([, sp]) => sp.length).map(([u, sp]) => ({
       unit: +u, spots: sp.map(x => ({ issue: x.g.id, also: x.ids.slice(1), s: x.s < 1e9 ? x.s : null, e: x.e < 1e9 ? x.e : null, text: x.g.span?.text || '', kind: x.g.kind, foreign: x.foreign })),
     })),
