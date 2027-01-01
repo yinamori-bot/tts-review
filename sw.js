@@ -2,7 +2,7 @@
 // 通信の返事が来ないまま待ち続けると、ホーム画面から開いたときに真っ黒な画面のまま動かない（2027-01-01）。
 // 待つのは LIMIT まで。来なければ控えで開く。控えで開いたページは、残りのファイルも控えから出す（新旧を混ぜない）。
 // 控えは入れ替えのとき（install）にだけ、ひとそろいで作る。途中の通信では書きかえない（ここでも新旧を混ぜない）
-const CACHE = 'ttsr-v56';
+const CACHE = 'ttsr-v57';
 const ASSETS = ['./', 'index.html', 'style.css', 'js/app.js', 'js/db.js', 'manifest.webmanifest', 'icon.svg', 'icon.png'];
 const LIMIT = 2500, LIMIT_PART = 8000;      // ページそのもの／ページが届いたあとの部品（ミリ秒）
 const fromCache = new Set();                // 控えで開いたページ

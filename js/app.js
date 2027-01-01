@@ -36,6 +36,15 @@ let filter = 'open';
 let altURLs = new Map();
 
 // ---------------------------------------------------------------- 一覧
+// 講を選ぶ一覧は新しい順（2027-01-02）。同じ本の中は番号の大きい講から（下調べも番号の所に入れる）。本どうしは、音を作った日がいちばん新しい本から。
+// 取り込んだ日では並べない（前の講を直して入れ直すと、先頭に来てしまう）。グラフは番号の順のまま（色が並び順で決まるため）
+function newestFirst(list) {
+  const key = c => { const m = /^(.*?)(\d+)\D*$/.exec(c.id.replace('_下調べ', '')); return { book: m ? m[1] : c.id, n: m ? +m[2] : 0 }; };
+  const born = c => c.firstBuilt || (c.importedAt || '').slice(0, 10), last = {};
+  const l = list.map(c => ({ c, ...key(c) }));
+  for (const x of l) if (born(x.c) > (last[x.book] || '')) last[x.book] = born(x.c);
+  return l.sort((a, b) => (last[b.book] || '').localeCompare(last[a.book] || '') || a.book.localeCompare(b.book, 'ja') || b.n - a.n || a.c.id.localeCompare(b.c.id, 'ja')).map(x => x.c);
+}
 async function renderHome() {
   const list = (await db.all('chapters')).sort((a, b) => a.id.localeCompare(b.id, 'ja'));
   const allIssues = await db.all('issues');
@@ -43,7 +52,7 @@ async function renderHome() {
   if (!list.length) {
     box.innerHTML = '<p class="muted card">まだ講がありません。上の「ファイルを選ぶ」から取り込んでください。</p>';
   } else {
-    box.innerHTML = list.map(c => {
+    box.innerHTML = newestFirst(list).map(c => {
       const mine = allIssues.filter(i => i.chapter === c.id);
       const n = k => mine.filter(i => i.stage === k).length;
       const pos = db.load('pos:' + c.id, 0);
@@ -535,6 +544,7 @@ function goHome() {
   $('v-home').hidden = false; $('v-chapter').hidden = true;
   $('player').hidden = true; document.body.classList.remove('has-player', 'tab-issues');
   history.replaceState(null, '', location.pathname);
+  scroller.scrollTo(0, 0);                // 講の中で下まで送っていても、一覧は先頭（新しい講）から
   renderHome();
 }
 $('back').onclick = goHome;
